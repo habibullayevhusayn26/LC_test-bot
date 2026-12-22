@@ -228,8 +228,8 @@ svg { display: block; }
 .brand-pill span { height: 40px; min-width: 58px; display: grid; place-items: center; border-radius: 22px; background: var(--grad); color: #1a1205; font-weight: 800; }
 .theme-pill { width: 52px; height: 52px; border-radius: 50%; border: 1px solid var(--line); background: var(--card); color: var(--text); display: grid; place-items: center; }
 .theme-pill svg { width: 24px; height: 24px; }
-.profile-pill { height: 52px; min-width: 126px; border: 0; border-radius: 28px; background: #17a673; color: #fff; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 5px 4px 14px; font-weight: 800; }
-.profile-pill > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile-pill { min-height: 52px; min-width: 126px; border: 0; border-radius: 28px; background: #17a673; color: #fff; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 5px 4px 14px; font-weight: 800; }
+.profile-pill > span { min-width: 0; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 .profile-pill .avatar { width: 44px; height: 44px; flex: 0 0 44px; border: 3px solid #fff; }
 @media (max-width: 380px) {
   .home-top { grid-template-columns: minmax(0,1fr) 46px 112px; gap: 7px; }
@@ -237,7 +237,7 @@ svg { display: block; }
   .brand-pill b { font-size: 13px; }
   .brand-pill span { height: 36px; min-width: 48px; }
   .theme-pill { width: 46px; height: 46px; }
-  .profile-pill { height: 48px; min-width: 112px; padding-left: 10px; }
+  .profile-pill { min-height: 48px; min-width: 112px; padding-left: 10px; }
   .profile-pill .avatar { width: 40px; height: 40px; flex-basis: 40px; }
 }
 .hello { display: flex; align-items: center; gap: 14px; margin: 6px 0 18px; }

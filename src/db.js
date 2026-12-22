@@ -44,7 +44,7 @@ export const saveSettings = (s) =>
 
 const today = () => new Date().toISOString().slice(0, 10);
 const yesterday = () => new Date(Date.now() - 864e5).toISOString().slice(0, 10);
-const norm = (u) => (u ? { ...u, id: u._id, words: u.words || {} } : null);
+const norm = (u) => (u ? { ...u, id: u._id, firstName: u.displayName || u.firstName, words: u.words || {} } : null);
 
 export async function upsertUser(tg) {
   const now = Date.now();
@@ -126,7 +126,7 @@ export async function rankOf(u) {
 }
 
 export async function leaderboard(limit = 50) {
-  const list = await users.find({ xp: { $gt: 0 }, blocked: { $ne: true } }, { projection: { firstName: 1, photo: 1, xp: 1, streak: 1 } })
+  const list = await users.find({ xp: { $gt: 0 }, blocked: { $ne: true } }, { projection: { firstName: 1, displayName: 1, photo: 1, xp: 1, streak: 1 } })
     .sort({ xp: -1 }).limit(limit).toArray();
   return list.map(norm);
 }
