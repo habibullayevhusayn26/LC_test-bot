@@ -39,7 +39,7 @@ export function createBot() {
         `📚 So'zlar, iboralar va talaffuzni o'rganasiz\n` +
         `🏆 Reytingda boshqalar bilan bellashasiz\n\n` +
         `Boshlash uchun pastdagi tugmani bosing 👇`,
-      { parse_mode: 'HTML', reply_markup: appKb() },
+      { parse_mode: 'HTML', reply_markup: appKb('/?tab=home', '🏠 Bosh menyuni ochish') },
     );
   });
 

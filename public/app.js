@@ -1307,7 +1307,7 @@ async function boot() {
   } else if (tab && S.stacks[tab]) {
     setTab(tab);
   } else {
-    setTab('speaking');
+    setTab('home');
   }
 }
 boot();
