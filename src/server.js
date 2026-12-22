@@ -211,6 +211,9 @@ export function createServer(app, bot, { botUsername, webappUrl, httpServer } = 
       res.json(await ai.dictionary(word));
     } catch (e) {
       const message = String(e?.message || e);
+      if (/503|UNAVAILABLE|high demand|overloaded|currently experiencing/i.test(message)) {
+        return res.status(503).json({ error: 'AI lug‘at xizmati hozir band. 30–60 soniyadan keyin qayta urinib ko‘ring.' });
+      }
       res.status(/AI limiti|AI lug/.test(message) ? 503 : 422).json({ error: message.slice(0, 300) });
     }
   }));

@@ -149,15 +149,30 @@ const isModelNotFound = (e) => (
   /NOT_FOUND|is not found|not supported for generateContent/i.test(String(e?.message || e))
 );
 
+const isUnavailable = (e) => (
+  e?.status === 503 ||
+  e?.code === 503 ||
+  /UNAVAILABLE|high demand|overloaded|currently experiencing/i.test(String(e?.message || e))
+);
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 async function generateGemini(client, request) {
   const candidates = [request.model, ...GEMINI_MODEL_FALLBACKS].filter((model, i, all) => model && all.indexOf(model) === i);
   let lastError;
   for (const model of candidates) {
-    try {
-      return await client.models.generateContent({ ...request, model });
-    } catch (e) {
-      lastError = e;
-      if (!isModelNotFound(e)) throw e;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await client.models.generateContent({ ...request, model });
+      } catch (e) {
+        lastError = e;
+        if (isUnavailable(e)) {
+          if (attempt === 0) await sleep(800);
+          continue;
+        }
+        if (isModelNotFound(e)) break;
+        throw e;
+      }
     }
   }
   throw lastError;
