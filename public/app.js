@@ -146,6 +146,15 @@ function randomQ(exam, part, notId) {
   markQuestionSeen(exam, part, q.id);
   return q;
 }
+async function openPersonalDaily() {
+  await withLoad(async () => {
+    const r = await api('/questions/daily', { method: 'POST', body: {} });
+    if (!r?.questions?.length) throw new Error('Kunlik savollar topilmadi');
+    S.tab = 'speaking';
+    S.stacks.speaking = [{ view: 'speaking', params: {} }, { view: 'practice', params: { queue: r.questions, title: 'Kunlik savollar' } }];
+    render();
+  }, 'Yangi kunlik savollar tayyorlanmoqda…');
+}
 const cueHtml = (cue) => (cue?.length ? `<ul class="cue">${cue.map((c) => {
   const cls = c.startsWith('FOR:') ? 'for' : c.startsWith('AGAINST:') ? 'against' : '';
   return `<li class="${cls}">${esc(c)}</li>`;
@@ -345,7 +354,7 @@ Views.speaking = (el) => {
   $$('[data-go]', el).forEach((b) => b.addEventListener('click', () => {
     haptic();
     const v = b.dataset.go;
-    if (v === 'daily') return go('practice', { queue: S.daily, title: 'Kunlik savollar' });
+    if (v === 'daily') return openPersonalDaily();
     if (v === 'practice') return go('practice', { aiFirst: !!b.dataset.ai });
     go(v);
   }));
@@ -353,14 +362,24 @@ Views.speaking = (el) => {
 
 /* ---------- Practice / AI Examiner ---------- */
 Views.practice = (el, params) => {
+  if (!params.question && !params.queue && !params.personalized) {
+    el.innerHTML = `${header(params.title || 'Speaking', 'Savol tayyorlanmoqda')}<div class="loader show"><p>Yangi savol tanlanmoqda…</p></div>`;
+    (async () => {
+      try {
+        const goal = S.me?.goal || { exam: 'IELTS' };
+        const r = await api('/questions/next', { method: 'POST', body: { exam: goal.exam, part: goal.exam === 'IELTS' ? '1' : '1.1' } });
+        replace('practice', { ...params, question: { id: null, exam: r.exam, part: r.part, level: r.level, text: r.question, cue: r.cue, time: r.time, prep: r.prep }, personalized: true });
+      } catch (e) {
+        toast(e.message || 'Yangi savol topilmadi');
+      }
+    })();
+    return;
+  }
   const goal = S.me?.goal || { exam: 'IELTS' };
   const queue = params.queue || null;
   let qi = params.qi || 0;
-  let q = params.question || (queue ? qById(queue[qi]) : randomQ(goal.exam, goal.exam === 'IELTS' ? '1' : '1.1'));
-  if (!q) {
-    el.innerHTML = `${header(params.title || 'Speaking', 'Savollar')}<div class="card"><div class="empty">Bu bo‘lim uchun barcha savollarni ishlatib bo‘ldingiz. Yangi AI savol uchun “AI savol bersin” tugmasini ishlating.</div></div>`;
-    return;
-  }
+  let q = params.question || (queue ? (typeof queue[qi] === 'object' ? queue[qi] : qById(queue[qi])) : null);
+  if (!q) return;
   let filter = { exam: q.exam, part: q.part };
   let timerStop = null, timeLeft = q.time || 60, startedAt = null, lastAudio = null;
   const seen = [q.text];
@@ -446,18 +465,21 @@ Views.practice = (el, params) => {
   onLeave(() => { mic.stop(); stopTimer(); });
 
   function resetAnswer() { answer.value = ''; fbBox.innerHTML = ''; $('#audioBox', el).innerHTML = ''; startedAt = null; stopTimer(); mic.stop(); }
-  function nextQ() {
+  async function nextQ() {
     haptic();
     if (queue) {
       if (qi + 1 >= queue.length) { notifyH(); toast('🎉 Kunlik savollar tugadi!'); back(); return; }
       replace('practice', { ...params, qi: qi + 1, question: null });
       return;
     }
-    const next = randomQ(filter.exam, filter.part, q.id);
-    if (!next) { toast('Bu bo‘lim uchun barcha savollar tugadi'); return; }
-    q = next;
-    seen.push(q.text);
-    resetAnswer(); drawQ();
+    try {
+      const r = await api('/questions/next', { method: 'POST', body: { exam: filter.exam, part: filter.part } });
+      q = { id: null, exam: r.exam, part: r.part, level: r.level, text: r.question, cue: r.cue, time: r.time, prep: r.prep };
+      seen.push(q.text);
+      resetAnswer(); drawQ();
+    } catch (e) {
+      toast(e.message || 'Bu bo‘lim uchun yangi savol topilmadi');
+    }
   }
   async function aiQuestion() {
     haptic();
@@ -476,9 +498,15 @@ Views.practice = (el, params) => {
       }
     }, 'AI savol tayyorlamoqda…');
   }
-  $$('#parts .chip', el).forEach((c) => c.addEventListener('click', () => {
-    filter = { exam: c.dataset.exam, part: c.dataset.part };
-    q = randomQ(filter.exam, filter.part) || q; resetAnswer(); drawQ();
+  $$('#parts .chip', el).forEach((c) => c.addEventListener('click', async () => {
+    try {
+      const r = await api('/questions/next', { method: 'POST', body: { exam: c.dataset.exam, part: c.dataset.part } });
+      filter = { exam: r.exam, part: r.part };
+      q = { id: null, exam: r.exam, part: r.part, level: r.level, text: r.question, cue: r.cue, time: r.time, prep: r.prep };
+      seen.push(q.text); resetAnswer(); drawQ();
+    } catch (e) {
+      toast(e.message || 'Bu bo‘lim uchun yangi savol topilmadi');
+    }
   }));
 
   $('#evalBtn', el).onclick = async () => {
@@ -547,7 +575,15 @@ Views.bank = (el) => {
     $$('#pc .chip', el).forEach((c) => (c.onclick = () => { f.part = c.dataset.part; draw(); }));
     const list = S.content.questions.filter((q) => q.exam === f.exam && q.part === f.part && q.text.toLowerCase().includes(f.s.toLowerCase()));
     $('#ql', el).innerHTML = `<div class="label">${list.length} ta savol</div>` + (list.map((q) => rowItem('mic', q.text, `${q.level} · ${fmt(q.time)}`, `data-q="${q.id}"`)).join('') || '<div class="empty">Topilmadi</div>');
-    $$('[data-q]', el).forEach((b) => (b.onclick = () => go('practice', { question: qById(b.dataset.q) })));
+    $$('[data-q]', el).forEach((b) => (b.onclick = async () => {
+      const selected = qById(b.dataset.q);
+      try {
+        const r = await api('/questions/next', { method: 'POST', body: { exam: selected.exam, part: selected.part } });
+        go('practice', { question: { id: null, exam: r.exam, part: r.part, level: r.level, text: r.question, cue: r.cue, time: r.time, prep: r.prep }, personalized: true });
+      } catch (e) {
+        toast(e.message || 'Bu bo‘lim uchun yangi savol topilmadi');
+      }
+    }));
   };
   $$('.seg button', el).forEach((b) => (b.onclick = () => { f.exam = b.dataset.exam; f.part = f.exam === 'IELTS' ? '1' : '1.1'; draw(); }));
   $('#s', el).oninput = (e) => { f.s = e.target.value; draw(); };
@@ -569,13 +605,19 @@ Views.exam = (el) => {
       <div class="plist">${fm.map((p, i) => `<div>${i + 1}. ${esc(p.title)}<span>${p.time} soniya${p.count > 1 ? ` × ${p.count}` : ''}</span></div>`).join('')}</div>
       <button class="btn primary" id="startExam">Imtihonni boshlash</button>`;
     $$('[data-e]', el).forEach((b) => (b.onclick = () => { exam = b.dataset.e; haptic(); draw(); }));
-    $('#startExam', el).onclick = () => {
+    $('#startExam', el).onclick = async () => {
       const items = [];
-      for (const p of fm) {
-        const pool = S.content.questions.filter((q) => q.exam === exam && q.part === p.part).sort(() => Math.random() - 0.5);
-        pool.slice(0, p.count).forEach((q) => items.push({ ...q, prep: p.prep, time: p.time, title: p.title }));
+      try {
+        for (const p of fm) {
+          for (let i = 0; i < p.count; i++) {
+            const r = await api('/questions/next', { method: 'POST', body: { exam, part: p.part } });
+            items.push({ id: null, exam: r.exam, part: r.part, level: r.level, text: r.question, cue: r.cue, prep: p.prep, time: p.time, title: p.title });
+          }
+        }
+        replace('examRun', { exam, items });
+      } catch (e) {
+        toast(e.message || 'Imtihon savollari tayyorlanmadi');
       }
-      replace('examRun', { exam, items });
     };
   };
   draw();
@@ -1045,10 +1087,13 @@ Views.lesson = (el, { id }) => {
     <div class="card"><h3>🧩 Javob qolipi</h3>${l.template.map((t) => `<div class="phrase"><span>${esc(t)}</span><button class="say" data-say="${esc(t)}">${icon('volume')}</button></div>`).join('')}</div>
     <button class="btn primary" id="pr">${icon('mic')}Shu qism bo‘yicha mashq</button>`;
   $$('[data-say]', el).forEach((b) => (b.onclick = () => speak(b.dataset.say.replace(/\.\.\./g, ', '))));
-  $('#pr', el).onclick = () => {
-    const q = randomQ(exam, part);
-    if (!q) return toast('Bu bo‘lim uchun barcha savollar tugadi');
-    go('practice', { question: q });
+  $('#pr', el).onclick = async () => {
+    try {
+      const r = await api('/questions/next', { method: 'POST', body: { exam, part } });
+      go('practice', { question: { id: null, exam: r.exam, part: r.part, level: r.level, text: r.question, cue: r.cue, time: r.time, prep: r.prep }, personalized: true });
+    } catch (e) {
+      toast(e.message || 'Bu bo‘lim uchun yangi savol topilmadi');
+    }
   };
 };
 
@@ -1232,7 +1277,7 @@ Views.home = (el) => {
   void dailyDone;
   $('#roomHistory', el).onclick = () => go('roomHistory');
   $('[data-profile]', el).onclick = () => setTab('profile');
-  $('#daily', el).onclick = () => { S.tab = 'speaking'; S.stacks.speaking = [{ view: 'speaking', params: {} }, { view: 'practice', params: { queue: S.daily, title: 'Kunlik savollar' } }]; render(); };
+  $('#daily', el).onclick = () => openPersonalDaily();
   $('#edit', el).onclick = () => setTab('profile');
   $$('[data-go]', el).forEach((b) => (b.onclick = () => { S.tab = 'speaking'; S.stacks.speaking = [{ view: 'speaking', params: {} }, { view: b.dataset.go, params: {} }]; render(); }));
   $$('[data-tab]', el).forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));

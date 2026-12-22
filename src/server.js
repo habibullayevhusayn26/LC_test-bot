@@ -244,6 +244,38 @@ export function createServer(app, bot, { botUsername, webappUrl, httpServer } = 
     return res.status(409).json({ error: 'Bu bo‘lim uchun mavjud yangi savollar tugadi.' });
   }));
 
+  api.post('/questions/next', h(async (req, res) => {
+    const exam = req.body?.exam === 'CEFR' ? 'CEFR' : 'IELTS';
+    const part = String(req.body?.part || (exam === 'IELTS' ? '1' : '1.1'));
+    const q = await db.reserveNextQuestion({ userId: req.user.id, exam, part, questions: QUESTIONS });
+    if (!q) return res.status(409).json({ error: 'Bu bo‘lim uchun mavjud yangi savollar tugadi.' });
+    res.json({ question: q.text, cue: q.cue || [], exam: q.exam, part: q.part, level: q.level, time: q.time, prep: q.prep, source: 'bank' });
+  }));
+
+  api.post('/questions/daily', aiGuard, h(async (req, res) => {
+    const specs = [
+      { exam: 'IELTS', part: '1' }, { exam: 'IELTS', part: '1' },
+      { exam: 'CEFR', part: '1.1' }, { exam: 'CEFR', part: '1.2' },
+      { exam: 'IELTS', part: '3' }, { exam: 'IELTS', part: '3' },
+    ];
+    const questions = [];
+    for (const spec of specs) {
+      let q = await db.reserveNextQuestion({ userId: req.user.id, ...spec, questions: QUESTIONS });
+      if (!q && ai.aiEnabled()) {
+        for (let attempt = 0; attempt < 4 && !q; attempt++) {
+          const generated = await ai.generateQuestion({ exam: spec.exam, part: spec.part, level: spec.exam === 'IELTS' ? 'B2' : 'B1', avoid: questions.map((x) => x.text) });
+          const text = String(generated?.question || '').trim();
+          if (text && await db.reserveQuestion({ userId: req.user.id, exam: spec.exam, part: spec.part, text })) {
+            q = { exam: spec.exam, part: spec.part, text, cue: generated.cue || [], level: spec.exam === 'IELTS' ? 'B2' : 'B1' };
+          }
+        }
+      }
+      if (q) questions.push({ id: `daily-${questions.length + 1}`, exam: q.exam, part: q.part, text: q.text, cue: q.cue || [], level: q.level, time: q.time || 60, prep: q.prep || 0 });
+    }
+    if (!questions.length) return res.status(409).json({ error: 'Yangi kunlik savollar topilmadi.' });
+    res.json({ questions });
+  }));
+
   api.post('/chat', aiGuard, h(async (req, res) => {
     const { history, level } = req.body || {};
     const out = await ai.chat({ history: Array.isArray(history) ? history : [], level: String(level || 'B1') });

@@ -63,6 +63,19 @@ export async function reserveQuestion({ userId, exam, part, text }) {
   }
 }
 
+export async function reserveNextQuestion({ userId, exam, part, questions }) {
+  const used = new Set((await usedQuestionTexts()).map(normalizedQuestion));
+  const pool = (questions || []).filter((q) =>
+    String(q.exam || '') === String(exam || '') &&
+    String(q.part || '') === String(part || '') &&
+    !used.has(normalizedQuestion(q.text))
+  ).sort(() => Math.random() - 0.5);
+  for (const q of pool) {
+    if (await reserveQuestion({ userId, exam, part, text: q.text })) return q;
+  }
+  return null;
+}
+
 // Admin panel sozlamalari: bitta hujjat
 export async function loadSettings() {
   const doc = await client.db(process.env.MONGODB_DB || 'speaking_bot').collection('settings').findOne({ _id: 'app' });
