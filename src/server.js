@@ -180,6 +180,17 @@ export function createServer(app, bot, { botUsername, webappUrl, httpServer } = 
     res.json(out);
   }));
 
+  api.post('/dictionary', aiGuard, h(async (req, res) => {
+    const word = String(req.body?.word || '').trim();
+    if (!word) return res.status(400).json({ error: "So'z yoki ibora kiriting." });
+    try {
+      res.json(await ai.dictionary(word));
+    } catch (e) {
+      const message = String(e?.message || e);
+      res.status(/AI limiti|AI lug/.test(message) ? 503 : 422).json({ error: message.slice(0, 300) });
+    }
+  }));
+
   // Ovozli javobni foydalanuvchining Telegram chatiga yuborish (qurilmada saqlanadi)
   api.post('/voice', express.raw({ type: ['audio/*', 'video/webm', 'application/octet-stream'], limit: '15mb' }), h(async (req, res) => {
     if (!req.body?.length) return res.status(400).json({ error: "Audio yo'q" });

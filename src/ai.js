@@ -449,6 +449,43 @@ If the student writes in Uzbek or Russian, reply in simple English and encourage
   }
 }
 
+const DICTIONARY_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['word', 'phonetic', 'partOfSpeech', 'translations', 'definition', 'synonyms', 'examples'],
+  properties: {
+    word: { type: 'string' },
+    phonetic: { type: 'string' },
+    partOfSpeech: { type: 'string' },
+    translations: { type: 'array', items: { type: 'string' } },
+    definition: { type: 'string' },
+    synonyms: { type: 'array', items: { type: 'string' } },
+    examples: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['english', 'uzbek'], properties: { english: { type: 'string' }, uzbek: { type: 'string' } } } },
+  },
+};
+
+export async function dictionary(word) {
+  const query = String(word || '').trim().slice(0, 80);
+  if (!query) throw new Error("So'z yoki ibora kiriting.");
+  if (!/^[a-zA-Z][a-zA-Z'’\- ]*$/.test(query)) throw new Error('Faqat inglizcha so‘z yoki ibora kiriting.');
+  if (!aiEnabled()) throw new Error('AI lug‘at uchun ulanmagan.');
+  if (!available()) throw new Error('AI limiti vaqtincha tugadi.');
+
+  return askJson({
+    system: `You are an English-Uzbek dictionary.
+Return accurate dictionary data for the requested English word or phrase.
+Translations and definitions must be in Uzbek Latin script.
+Synonyms must be English and useful alternatives.
+Examples must include natural English and Uzbek translations.
+Use empty arrays where there is no reliable data.
+Do not add any text outside JSON.`,
+    user: `Dictionary entry for: ${query}`,
+    schema: DICTIONARY_SCHEMA,
+    effort: 'low',
+    maxTokens: 1500,
+  });
+}
+
 // ---------- AI'siz oddiy baholash ----------
 const LINKERS = ['because', 'however', 'although', 'moreover', 'for example', 'for instance', 'on the other hand', 'in addition', 'as a result', 'therefore', 'whereas', 'personally', 'in my opinion', 'that said', 'overall', 'firstly', 'secondly', 'apart from'];
 

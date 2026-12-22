@@ -255,6 +255,7 @@ Views.speaking = (el) => {
       ${rowItem('sparkles', 'Namuna javoblar', 'B1/6, B2/7, C1/8 audio bilan', 'data-go="samples"')}
       ${rowItem('volume', 'Talaffuz mashqi', 'Tovushlar, urg‘u, solishtirish', 'data-go="pron"')}
       ${rowItem('book', 'Speaking lug‘at', 'Linkers va mavzu iboralari', 'data-go="phrases"')}
+      ${rowItem('book', 'Inglizcha–o‘zbekcha lug‘at', 'So‘z va iboralar, sinonimlar bilan', 'data-go="dictionary"')}
       ${rowItem('chat', 'Erkin AI suhbat', 'AI bilan ingliz tilida gaplashing', 'data-go="chat"')}
     </div>`;
   $$('[data-go]', el).forEach((b) => b.addEventListener('click', () => {
@@ -998,6 +999,63 @@ Views.phrases = (el) => {
   $$('[data-say]', el).forEach((b) => (b.onclick = () => speak(b.dataset.say.replace(/\.\.\./g, ''))));
 };
 
+/* ---------- Inglizcha-o‘zbekcha lug‘at ---------- */
+Views.dictionary = (el) => {
+  let recent = [];
+  try { recent = JSON.parse(localStorage.getItem('dictionaryRecent') || '[]'); } catch {}
+  el.innerHTML = `${header('Lug‘at', 'Inglizcha so‘z yoki iborani tarjima qiling')}
+    <div class="card">
+      <label class="label" for="dictQuery">Inglizcha so‘z / ibora</label>
+      <div class="composer" style="grid-template-columns:minmax(0,1fr) auto">
+        <input class="input" id="dictQuery" maxlength="80" autocomplete="off" placeholder="Masalan: resilient">
+        <button class="icon-btn primary" id="dictSearch">${icon('search')}</button>
+      </div>
+      <p class="muted small">Gap emas, bitta so‘z yoki qisqa ibora kiriting.</p>
+    </div>
+    <div id="dictResult"></div>
+    <div class="card" id="dictRecent" ${recent.length ? '' : 'style="display:none"'}><h3>Oxirgi qidiruvlar</h3><div class="tagline" id="dictRecentItems"></div></div>`;
+
+  const input = $('#dictQuery', el);
+  const result = $('#dictResult', el);
+  const recentCard = $('#dictRecent', el);
+  const recentItems = $('#dictRecentItems', el);
+  const renderRecent = () => {
+    recentCard.style.display = recent.length ? '' : 'none';
+    recentItems.innerHTML = recent.map((word) => `<button class="chip" data-recent="${esc(word)}">${esc(word)}</button>`).join('');
+    $$('[data-recent]', recentItems).forEach((b) => (b.onclick = () => { input.value = b.dataset.recent; search(); }));
+  };
+  const remember = (word) => {
+    recent = [word, ...recent.filter((x) => x.toLowerCase() !== word.toLowerCase())].slice(0, 8);
+    localStorage.setItem('dictionaryRecent', JSON.stringify(recent));
+    renderRecent();
+  };
+  const search = async () => {
+    const word = input.value.trim();
+    if (!word) { toast("So'z yoki ibora kiriting"); input.focus(); return; }
+    result.innerHTML = '<div class="card muted center">Izlanmoqda…</div>';
+    try {
+      const entry = await api('/dictionary', { method: 'POST', body: { word } });
+      remember(entry.word || word);
+      result.innerHTML = `
+        <div class="card accent">
+          <div class="flex between"><h2 class="mb0">${esc(entry.word || word)}</h2><button class="say" id="dictSpeak">${icon('volume')}</button></div>
+          ${entry.phonetic ? `<p class="muted small">${esc(entry.phonetic)}</p>` : ''}
+          ${entry.partOfSpeech ? `<span class="badge">${esc(entry.partOfSpeech)}</span>` : ''}
+          ${entry.translations?.length ? `<h3 class="mt">Tarjima</h3><div class="tagline">${entry.translations.map((t) => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
+          ${entry.definition ? `<p class="mt"><b>Izoh:</b> ${esc(entry.definition)}</p>` : ''}
+          ${entry.synonyms?.length ? `<h3>Sinonimlar</h3><div class="tagline">${entry.synonyms.map((t) => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
+          ${entry.examples?.length ? `<h3>Misollar</h3>${entry.examples.map((e) => `<div class="phrase" style="align-items:flex-start"><span><b>${esc(e.english)}</b><br><span class="muted small">${esc(e.uzbek)}</span></span></div>`).join('')}` : ''}
+        </div>`;
+      $('#dictSpeak', result).onclick = () => speak(entry.word || word);
+    } catch (e) {
+      result.innerHTML = `<div class="card"><p class="muted">${esc(e.message)}</p></div>`;
+    }
+  };
+  $('#dictSearch', el).onclick = search;
+  input.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); search(); } };
+  renderRecent();
+};
+
 /* ---------- Erkin AI suhbat ---------- */
 Views.chat = (el) => {
   const history = JSON.parse(sessionStorage.getItem('aiChat') || '[]');
@@ -1068,6 +1126,7 @@ Views.home = (el) => {
     </div>
     <div class="list"><div class="label">O‘rganish</div>
       ${rowItem('cap', 'Speaking darslari', 'Har bir qism uchun qoliplar', 'data-go="lessons"')}
+      ${rowItem('book', 'Inglizcha–o‘zbekcha lug‘at', 'So‘z va iboralar, sinonimlar bilan', 'data-go="dictionary"')}
       ${rowItem('book', 'So‘zlar', `${me.wordsKnown || 0} / ${S.content.words.length} o‘rganildi`, 'data-tab="words"')}
       ${rowItem('trophy', 'Reyting', me.rank ? `Siz ${me.rank}-o‘rindasiz` : 'XP to‘plang va reytingga kiring', 'data-tab="rating"')}
     </div>`;
