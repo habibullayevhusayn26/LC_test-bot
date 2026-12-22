@@ -55,7 +55,7 @@ $$('[data-icon]').forEach((el) => (el.innerHTML = icon(el.dataset.icon)));
 /* ---------------- State ---------------- */
 const S = {
   me: null, content: null, center: 'Speaking', aiEnabled: false, botUsername: null, daily: [],
-  tab: 'speaking', stacks: { home: [], speaking: [], words: [], rating: [], profile: [] },
+  tab: 'speaking', stacks: { home: [], speaking: [], words: [], dictionary: [], rating: [], profile: [] },
   cleanups: [],
 };
 
@@ -241,6 +241,7 @@ function replace(view, params = {}) { const st = curStack(); st[st.length - 1] =
 function back() { const st = curStack(); if (st.length > 1) { st.pop(); render(); } }
 function setTab(tab) {
   S.tab = tab;
+  if (!S.stacks[tab]) S.stacks[tab] = [];
   if (!S.stacks[tab].length) S.stacks[tab].push({ view: tab, params: {} });
   render();
 }
@@ -295,7 +296,7 @@ Views.speaking = (el) => {
       ${rowItem('sparkles', 'Namuna javoblar', 'B1/6, B2/7, C1/8 audio bilan', 'data-go="samples"')}
       ${rowItem('volume', 'Talaffuz mashqi', 'Tovushlar, urg‘u, solishtirish', 'data-go="pron"')}
       ${rowItem('book', 'Speaking lug‘at', 'Linkers va mavzu iboralari', 'data-go="phrases"')}
-      ${rowItem('book', 'Inglizcha–o‘zbekcha lug‘at', 'So‘z va iboralar, sinonimlar bilan', 'data-go="dictionary"')}
+      ${rowItem('book', 'So‘zlar', 'Inglizcha so‘zlarni o‘rganing', 'data-go="words"')}
       ${rowItem('chat', 'Erkin AI suhbat', 'AI bilan ingliz tilida gaplashing', 'data-go="chat"')}
     </div>`;
   $$('[data-go]', el).forEach((b) => b.addEventListener('click', () => {
@@ -1170,7 +1171,6 @@ Views.home = (el) => {
     </div>
     <div class="list"><div class="label">O‘rganish</div>
       ${rowItem('cap', 'Speaking darslari', 'Har bir qism uchun qoliplar', 'data-go="lessons"')}
-      ${rowItem('book', 'Inglizcha–o‘zbekcha lug‘at', 'So‘z va iboralar, sinonimlar bilan', 'data-go="dictionary"')}
       ${rowItem('book', 'So‘zlar', `${me.wordsKnown || 0} / ${S.content.words.length} o‘rganildi`, 'data-tab="words"')}
       ${rowItem('trophy', 'Reyting', me.rank ? `Siz ${me.rank}-o‘rindasiz` : 'XP to‘plang va reytingga kiring', 'data-tab="rating"')}
     </div>`;
