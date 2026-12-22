@@ -139,13 +139,29 @@ export async function partnersLooking(excludeId, sinceMs) {
 
 export async function globalStats() {
   const startOfDay = new Date(today());
-  const [usersCount, activeToday, attemptsCount, attemptsToday] = await Promise.all([
+  const startMs = startOfDay.getTime();
+  const [usersCount, activeToday, joinedToday, attemptsCount, attemptsToday, practiceToday, examToday, practiceCount, examCount] = await Promise.all([
     users.estimatedDocumentCount(),
     users.countDocuments({ lastActive: today() }),
+    users.countDocuments({ joinedAt: { $gte: startMs } }),
     attempts.estimatedDocumentCount(),
     attempts.countDocuments({ at: { $gte: startOfDay } }),
+    attempts.countDocuments({ at: { $gte: startOfDay }, kind: 'practice' }),
+    attempts.countDocuments({ at: { $gte: startOfDay }, kind: 'exam' }),
+    attempts.countDocuments({ kind: 'practice' }),
+    attempts.countDocuments({ kind: 'exam' }),
   ]);
-  return { users: usersCount, activeToday, attempts: attemptsCount, attemptsToday };
+  return {
+    users: usersCount,
+    activeToday,
+    joinedToday,
+    attempts: attemptsCount,
+    attemptsToday,
+    practiceToday,
+    examToday,
+    practiceCount,
+    examCount,
+  };
 }
 
 // Broadcast uchun: bloklanmagan barcha foydalanuvchi ID'lari (kursor)

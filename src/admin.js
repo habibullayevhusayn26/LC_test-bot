@@ -34,9 +34,11 @@ async function homeScreen(viewerId) {
   if (owner) {
     kb.text('🔑 Gemini kalitlari', 'adm:keys').text('🤖 AI sozlamalari', 'adm:ai').row()
       .text('🏫 Markaz nomi', 'adm:center').text('👮 Adminlar', 'adm:admins').row()
-      .text('📢 Xabar yuborish', 'adm:bc').text('🔄 Yangilash', 'adm:home');
+      .text('📊 Statistika', 'adm:stats').text('📢 Xabar yuborish', 'adm:bc').row()
+      .text('🔄 Yangilash', 'adm:home');
   } else {
-    kb.text('🏫 Markaz nomi', 'adm:center').text('🔄 Yangilash', 'adm:home');
+    kb.text('🏫 Markaz nomi', 'adm:center').text('📊 Statistika', 'adm:stats').row()
+      .text('🔄 Yangilash', 'adm:home');
   }
   return { text, kb };
 }
@@ -81,6 +83,24 @@ function aiScreen(note = '') {
     .text('✏️ Gemini modeli', 'adm:set:geminiModel').text('✏️ Claude modeli', 'adm:set:claudeModel').row()
     .text('✏️ Kunlik limit', 'adm:set:aiDailyLimit').text('🧪 AI ni tekshirish', 'adm:ai_test').row()
     .text('⬅️ Orqaga', 'adm:home');
+  return { text, kb };
+}
+
+async function statisticsScreen() {
+  const st = await db.globalStats();
+  const text =
+    `📊 <b>Statistika</b>\n\n` +
+    `👥 Jami foydalanuvchilar: <b>${st.users}</b>\n` +
+    `🆕 Bugun qo'shilgan: <b>${st.joinedToday}</b>\n` +
+    `🟢 Bugun faol: <b>${st.activeToday}</b>\n\n` +
+    `🎙 Bugungi javoblar: <b>${st.attemptsToday}</b>\n` +
+    `• Practice: <b>${st.practiceToday}</b>\n` +
+    `• Exam: <b>${st.examToday}</b>\n\n` +
+    `📚 Jami javoblar: <b>${st.attempts}</b>\n` +
+    `• Practice: <b>${st.practiceCount}</b>\n` +
+    `• Exam: <b>${st.examCount}</b>\n\n` +
+    `🚪 Ochiq xonalar: <b>${roomCount()}</b>`;
+  const kb = new InlineKeyboard().text('🔄 Yangilash', 'adm:stats').text('⬅️ Orqaga', 'adm:home');
   return { text, kb };
 }
 
@@ -192,6 +212,9 @@ export function registerAdmin(bot, { appKb }) {
       case 'home':
         await ctx.answerCallbackQuery({ text: 'Yangilandi' });
         return show(ctx, await homeScreen(uid));
+      case 'stats':
+        await ctx.answerCallbackQuery();
+        return show(ctx, await statisticsScreen());
       case 'keys':
         if (!isOwner(uid)) return ctx.answerCallbackQuery({ text: 'Faqat asosiy ega', show_alert: true });
         await ctx.answerCallbackQuery();
