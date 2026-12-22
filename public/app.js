@@ -599,7 +599,7 @@ Views.rooms = (el) => {
       <h2>Yangi xona ochish</h2>
       <div class="stack">
         <input class="input" id="rn" maxlength="40" placeholder="Xona nomi (ixtiyoriy, masalan: IELTS 7.0 Group)">
-        <button class="btn primary" id="cExam">${icon('plus')}Exam room (AI + Timer)</button>
+        <button class="btn primary" id="cExam">${icon('plus')}Exam room (Timer)</button>
         <button class="btn green" id="cFree">${icon('users')}Erkin suhbat xonasi</button>
       </div>
       <p class="muted small" style="margin:14px 0 0">Exam room ichida: kod/havola, navbat, umumiy timer, savol kartalari, qaydlar, lug‘at yordami va faqat barchaning roziligi bilan yozib olish.</p>
@@ -626,7 +626,7 @@ Views.rooms = (el) => {
 };
 
 Views.room = (el, { code }) => {
-  let room = null, offset = 0, poll = null, tickIv = null, lastMsgCount = -1, recorder = null, wasRecording = false;
+  let room = null, offset = 0, poll = null, tickIv = null, streamController = null, lastMsgCount = -1, recorder = null, wasRecording = false;
   const notesKey = `notes_${code}`;
   el.innerHTML = `
     ${header('Xona', 'Ulanmoqda…')}
@@ -697,7 +697,7 @@ Views.room = (el, { code }) => {
       const running = !!room.timer?.endsAt;
       $('#examArea', el).innerHTML = `
         <div class="card accent">
-          <div class="qmeta"><span class="qtag">${icon('bot')}${q ? esc(partLabel(q.exam, q.part)) : ''}</span>
+          <div class="qmeta"><span class="qtag">${icon('key')}${q ? esc(partLabel(q.exam, q.part)) : ''}</span>
             <button class="pill ml-auto" id="rListen">${icon('volume')}Eshitish</button></div>
           <p class="qtext">${esc(q?.text || '')}</p>${cueHtml(q?.cue)}
           <div class="big-timer" id="rTimer"></div>
@@ -795,11 +795,47 @@ Views.room = (el, { code }) => {
       toast(e.message); clearInterval(poll); back();
     }
   }
+
+  async function liveStream() {
+    streamController = new AbortController();
+    const headers = tg?.initData
+      ? { 'X-Telegram-Init-Data': tg.initData }
+      : { 'X-Dev-User': devUser() };
+    try {
+      const response = await fetch(`/api/rooms/${encodeURIComponent(code)}/events`, { headers, signal: streamController.signal });
+      if (!response.ok) throw new Error(`Jonli ulanish xatosi (${response.status})`);
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let boundary;
+        while ((boundary = buffer.indexOf('\n\n')) >= 0) {
+          const packet = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          const line = packet.split('\n').find((x) => x.startsWith('data: '));
+          if (!line) continue;
+          try {
+            room = JSON.parse(line.slice(6));
+            offset = room.serverNow - Date.now();
+            draw();
+          } catch {}
+        }
+      }
+    } catch (e) {
+      if (e.name !== 'AbortError') setTimeout(liveStream, 3000);
+    }
+  }
+
   load();
-  poll = setInterval(load, 2500);
+  liveStream();
+  poll = setInterval(load, 10_000);
   tickIv = setInterval(drawTimer, 250);
   onLeave(() => {
     clearInterval(poll); clearInterval(tickIv);
+    streamController?.abort();
     if (recorder) recorder.then((mr) => mr?.state !== 'inactive' && mr?.stop());
   });
 };

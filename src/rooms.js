@@ -2,6 +2,7 @@
 import { pick, byId } from './questions.js';
 
 const rooms = new Map();
+const listeners = new Map();
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const MEMBER_TTL = 30_000; // 30 soniya javob bermasa — xonadan chiqqan hisoblanadi
 const ROOM_TTL = 6 * 3600_000;
@@ -63,6 +64,7 @@ export function joinRoom(code, user) {
   const room = getRoom(code);
   if (!room) return null;
   let m = room.members.find((x) => x.id === user.id);
+  let isNew = false;
   if (!m) {
     if (room.members.length >= 12) return { error: 'Xona to\'la (12 kishi)' };
     m = { id: user.id, name: user.firstName, username: user.username, photo: user.photo };
@@ -71,8 +73,10 @@ export function joinRoom(code, user) {
     room.consent[user.id] = false;
     room.recording = false; // yangi odam kirsa — rozilik qaytadan so'raladi
     sysMsg(room, `${user.firstName} xonaga qo'shildi`);
+    isNew = true;
   }
   m.seenAt = Date.now();
+  if (isNew) notify(room);
   return room;
 }
 
@@ -86,12 +90,40 @@ export function leaveRoom(code, user) {
     sysMsg(room, `${user.firstName} xonadan chiqdi`);
   }
   if (!room.members.length) rooms.delete(room.code);
+  emitRoom(room);
+  if (!room.members.length) listeners.delete(room.code);
 }
 
 function sysMsg(room, text) {
   room.messages.push({ id: Date.now() + Math.random(), sys: true, text, at: Date.now() });
   if (room.messages.length > 100) room.messages.shift();
   room.updatedAt = Date.now();
+}
+
+function notify(room) {
+  room.updatedAt = Date.now();
+  for (const listener of listeners.get(room.code) || []) {
+    listener.callback(roomView(room, listener.userId));
+  }
+}
+
+export function subscribeRoom(code, userId, callback) {
+  const room = getRoom(code);
+  if (!room || !room.members.some((m) => m.id === userId)) return null;
+  const key = String(code || '').toUpperCase();
+  const listener = { userId, callback };
+  if (!listeners.has(key)) listeners.set(key, new Set());
+  listeners.get(key).add(listener);
+  return () => {
+    listeners.get(key)?.delete(listener);
+    if (!listeners.get(key)?.size) listeners.delete(key);
+  };
+}
+
+function emitRoom(room) {
+  for (const listener of listeners.get(room.code) || []) {
+    listener.callback(roomView(room, listener.userId));
+  }
 }
 
 const allConsented = (room) => room.members.length > 0 && room.members.every((m) => room.consent[m.id]);
@@ -172,7 +204,7 @@ export function roomAction(code, user, body) {
     default:
       return { error: 'Noma\'lum amal' };
   }
-  room.updatedAt = Date.now();
+  emitRoom(room);
   return { ok: true };
 }
 

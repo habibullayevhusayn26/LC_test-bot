@@ -235,6 +235,38 @@ export function createServer(app, bot, { botUsername, webappUrl } = {}) {
     res.json(room ? roomsMod.roomView(room, req.user.id) : { left: true });
   });
 
+  api.get('/rooms/:code/events', (req, res) => {
+    const code = req.params.code.toUpperCase();
+    const room = roomsMod.joinRoom(code, req.user);
+    if (!room || room.error) return res.status(room?.error ? 400 : 404).json(room || { error: 'Xona topilmadi' });
+
+    res.status(200);
+    res.set({
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    res.flushHeaders?.();
+
+    const send = (view) => {
+      if (!res.writableEnded) res.write(`data: ${JSON.stringify(view)}\n\n`);
+    };
+    const unsubscribe = roomsMod.subscribeRoom(code, req.user.id, send);
+    if (!unsubscribe) return res.end();
+    send(roomsMod.roomView(room, req.user.id));
+
+    const keepAlive = setInterval(() => {
+      if (!res.writableEnded) res.write(': keep-alive\n\n');
+      const heartbeat = roomsMod.joinRoom(code, req.user);
+      if (heartbeat) req.user.seenAt = Date.now();
+    }, 15_000);
+    res.on('close', () => {
+      clearInterval(keepAlive);
+      unsubscribe();
+    });
+  });
+
   api.use((req, res) => res.status(404).json({ error: 'Topilmadi' }));
   app.use('/api', api);
   app.get('/health', (req, res) => res.json({ ok: true, rooms: roomsMod.roomCount(), uptime: Math.round(process.uptime()) }));
