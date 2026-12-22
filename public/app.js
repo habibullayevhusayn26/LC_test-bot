@@ -106,7 +106,19 @@ const cueHtml = (cue) => (cue?.length ? `<ul class="cue">${cue.map((c) => {
 let voices = [];
 function loadVoices() { voices = window.speechSynthesis?.getVoices?.() || []; }
 loadVoices(); window.speechSynthesis?.addEventListener?.('voiceschanged', loadVoices);
+
+const isMobileClient = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || ['android', 'ios'].includes(String(tg?.platform || '').toLowerCase());
+const mobileTts = new Audio();
+mobileTts.preload = 'auto';
 function speak(text, rate = 0.95) {
+  if (isMobileClient) {
+    speechSynthesis?.cancel();
+    mobileTts.pause();
+    mobileTts.currentTime = 0;
+    mobileTts.src = `/tts?text=${encodeURIComponent(String(text || '').slice(0, 500))}&rate=${encodeURIComponent(rate)}`;
+    mobileTts.play().catch(() => toast("Ovozni eshitish uchun ekranga qayta bosing"));
+    return;
+  }
   if (!window.speechSynthesis) { toast("Bu qurilmada ovozli o'qish mavjud emas"); return; }
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
@@ -115,7 +127,7 @@ function speak(text, rate = 0.95) {
   if (v) u.voice = v;
   speechSynthesis.speak(u);
 }
-const stopSpeak = () => window.speechSynthesis?.cancel();
+const stopSpeak = () => { window.speechSynthesis?.cancel(); mobileTts.pause(); };
 
 /* ---------------- Speech: STT + audio yozish ---------------- */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;

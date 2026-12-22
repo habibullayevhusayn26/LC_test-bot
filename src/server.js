@@ -52,6 +52,30 @@ export function createServer(app, bot, { botUsername, webappUrl, httpServer } = 
       res.setHeader('Cache-Control', /[?&]v=/.test(res.req.originalUrl) ? 'public, max-age=31536000, immutable' : 'no-cache');
     },
   }));
+
+  app.get('/tts', h(async (req, res) => {
+    const text = String(req.query.text || '').trim().slice(0, 500);
+    if (!text) return res.status(400).json({ error: 'Matn topilmadi' });
+    const url = `https://translate.google.com/translate_tts?ie=UTF-8&tl=en&client=tw-ob&ttsspeed=1&q=${encodeURIComponent(text)}`;
+    const response = await fetch(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0',
+        Referer: 'https://translate.google.com/',
+        Accept: 'audio/*',
+      },
+    });
+    if (!response.ok) {
+      const fallbackUrl = `https://translate.google.com/translate_tts?ie=UTF-8&tl=en&client=gtx&ttsspeed=1&q=${encodeURIComponent(text)}`;
+      const fallback = await fetch(fallbackUrl, {
+        headers: { 'User-Agent': 'Mozilla/5.0', Referer: 'https://translate.google.com/' },
+      });
+      if (!fallback.ok) return res.status(502).json({ error: 'Ovozli o‘qish xizmatidan javob olinmadi' });
+      res.set({ 'Content-Type': fallback.headers.get('content-type') || 'audio/mpeg', 'Cache-Control': 'private, max-age=3600' });
+      return res.end(Buffer.from(await fallback.arrayBuffer()));
+    }
+    res.set({ 'Content-Type': response.headers.get('content-type') || 'audio/mpeg', 'Cache-Control': 'private, max-age=3600' });
+    res.end(Buffer.from(await response.arrayBuffer()));
+  }));
   app.get('/vendor/livekit-client.umd.js', (req, res) => {
     res.setHeader('Cache-Control', 'public, max-age=86400');
     res.sendFile(path.resolve('node_modules/livekit-client/dist/livekit-client.umd.js'));
