@@ -59,6 +59,20 @@ const S = {
   cleanups: [],
 };
 
+const recentRoomsKey = 'recentSpeakingRooms';
+const recentRooms = () => {
+  try {
+    const value = JSON.parse(localStorage.getItem(recentRoomsKey) || '[]');
+    return Array.isArray(value) ? value.filter((x) => typeof x === 'string').slice(0, 12) : [];
+  } catch { return []; }
+};
+const rememberRoom = (code) => {
+  const clean = String(code || '').trim().toUpperCase();
+  if (!clean) return;
+  const next = [clean, ...recentRooms().filter((x) => x !== clean)].slice(0, 12);
+  localStorage.setItem(recentRoomsKey, JSON.stringify(next));
+};
+
 /* ---------------- API ---------------- */
 function devUser() {
   let id = localStorage.getItem('devUser');
@@ -668,6 +682,7 @@ Views.rooms = (el) => {
 };
 
 Views.room = (el, { code }) => {
+  rememberRoom(code);
   let room = null, offset = 0, poll = null, tickIv = null, streamController = null, lastMsgCount = -1, recorder = null, wasRecording = false;
   let livekitRoom = null, voiceStarted = false, voiceMuted = false;
   const notesKey = `notes_${code}`;
@@ -1149,7 +1164,7 @@ Views.home = (el) => {
   el.innerHTML = `
     <div class="home-top">
       <div class="brand-pill"><b>${esc(S.center || 'FULL IELTS')}</b><span>${esc(me.goal?.target || '8.0')}+</span></div>
-      <button class="theme-pill" aria-label="Mavzu">${icon('sun')}</button>
+      <button class="theme-pill" id="roomHistory" aria-label="Xonalar">${icon('clock')}</button>
       <button class="profile-pill" data-profile><span>${esc(me.firstName)}</span>${avatar(me.firstName, me.photo)}</button>
     </div>
     <div class="stats">
@@ -1175,11 +1190,33 @@ Views.home = (el) => {
       ${rowItem('trophy', 'Reyting', me.rank ? `Siz ${me.rank}-o‘rindasiz` : 'XP to‘plang va reytingga kiring', 'data-tab="rating"')}
     </div>`;
   void dailyDone;
+  $('#roomHistory', el).onclick = () => go('roomHistory');
   $('[data-profile]', el).onclick = () => setTab('profile');
   $('#daily', el).onclick = () => { S.tab = 'speaking'; S.stacks.speaking = [{ view: 'speaking', params: {} }, { view: 'practice', params: { queue: S.daily, title: 'Kunlik savollar' } }]; render(); };
   $('#edit', el).onclick = () => setTab('profile');
   $$('[data-go]', el).forEach((b) => (b.onclick = () => { S.tab = 'speaking'; S.stacks.speaking = [{ view: 'speaking', params: {} }, { view: b.dataset.go, params: {} }]; render(); }));
   $$('[data-tab]', el).forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
+};
+
+Views.roomHistory = (el) => {
+  el.innerHTML = `${header('Xonalar', 'Oxirgi kirilgan va davom etayotgan xonalar')}
+    <div class="card"><h3>Oxirgi kirilgan xonalar</h3><div id="recentRooms"></div></div>
+    ${S.me.isAdmin ? '<div class="card"><h3>Davom etayotgan xonalar</h3><div id="activeRooms">Yuklanmoqda…</div></div>' : ''}`;
+
+  const recent = recentRooms();
+  $('#recentRooms', el).innerHTML = recent.length
+    ? recent.map((code) => `<button class="btn ghost sm mt" data-recent-room="${esc(code)}">${esc(code)}</button>`).join('')
+    : '<p class="muted small mb0">Hali kirilgan xona yo‘q.</p>';
+  $$('[data-recent-room]', el).forEach((b) => (b.onclick = () => go('room', { code: b.dataset.recentRoom })));
+
+  if (S.me.isAdmin) {
+    api('/rooms/admin/active').then(({ rooms }) => {
+      $('#activeRooms', el).innerHTML = rooms.length
+        ? rooms.map((r) => `<button class="btn ghost sm mt" data-active-room="${esc(r.code)}"><b>${esc(r.name)}</b><br><span class="small muted">${esc(r.code)} · ${r.members} kishi</span></button>`).join('')
+        : '<p class="muted small mb0">Hozir davom etayotgan xona yo‘q.</p>';
+      $$('[data-active-room]', el).forEach((b) => (b.onclick = () => go('room', { code: b.dataset.activeRoom })));
+    }).catch((e) => { $('#activeRooms', el).innerHTML = `<p class="muted small">${esc(e.message)}</p>`; });
+  }
 };
 
 /* ---------- So'zlar ---------- */

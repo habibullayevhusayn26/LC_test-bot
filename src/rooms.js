@@ -1,5 +1,6 @@
 // Speaking xonalari (xotirada saqlanadi): Exam room va Erkin suhbat xonasi
 import { pick, byId } from './questions.js';
+import { isAdmin } from './settings.js';
 
 const rooms = new Map();
 const listeners = new Map();
@@ -66,7 +67,7 @@ export function joinRoom(code, user) {
   let m = room.members.find((x) => x.id === user.id);
   let isNew = false;
   if (!m) {
-    if (room.members.length >= 12) return { error: 'Xona to\'la (12 kishi)' };
+    if (room.members.length >= 12 && !isAdmin(user.id)) return { error: 'Xona to\'la (12 kishi)' };
     m = { id: user.id, name: user.firstName, username: user.username, photo: user.photo };
     room.members.push(m);
     room.queue.push(user.id);
@@ -239,3 +240,12 @@ setInterval(() => {
 }, 60_000).unref();
 
 export const roomCount = () => rooms.size;
+export const activeRooms = () => [...rooms.values()].map((room) => ({
+  code: room.code,
+  name: room.name,
+  type: room.type,
+  exam: room.exam,
+  members: room.members.length,
+  updatedAt: room.updatedAt,
+  createdAt: room.createdAt,
+}));
