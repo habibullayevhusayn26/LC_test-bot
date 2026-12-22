@@ -2,6 +2,7 @@
 import express from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
+import { WebSocketServer, WebSocket } from 'ws';
 import { InputFile, InlineKeyboard } from 'grammy';
 import { verifyInitData } from './auth.js';
 import * as db from './db.js';
@@ -26,7 +27,7 @@ function aiQuota(u) {
 // async handler xatolarini express'ga uzatish
 const h = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
-export function createServer(app, bot, { botUsername, webappUrl } = {}) {
+export function createServer(app, bot, { botUsername, webappUrl, httpServer } = {}) {
   const BOT_TOKEN = process.env.BOT_TOKEN;
   const DEV = process.env.DEV_MODE === 'true';
   const WEBAPP_URL = webappUrl;
@@ -94,6 +95,20 @@ export function createServer(app, bot, { botUsername, webappUrl } = {}) {
   }));
 
   api.get('/me', h(async (req, res) => res.json(await me(req.user))));
+
+  api.get('/voice/config', h(async (req, res) => {
+    const stun = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:global.stun.twilio.com:3478' }];
+    let turn = [];
+    if (process.env.TURN_SERVERS_JSON) {
+      try {
+        const parsed = JSON.parse(process.env.TURN_SERVERS_JSON);
+        turn = Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return res.status(500).json({ error: 'TURN_SERVERS_JSON noto‘g‘ri JSON' });
+      }
+    }
+    res.json({ iceServers: [...stun, ...turn] });
+  }));
 
   api.put('/me', h(async (req, res) => {
     const { goal } = req.body || {};
@@ -274,6 +289,67 @@ export function createServer(app, bot, { botUsername, webappUrl } = {}) {
     console.error(err);
     res.status(500).json({ error: 'Server xatosi' });
   });
+
+  if (httpServer) {
+    const voiceWss = new WebSocketServer({ server: httpServer, path: '/voice' });
+    const voiceRooms = new Map();
+
+    voiceWss.on('connection', async (socket, req) => {
+      try {
+        const url = new URL(req.url, `http://${req.headers.host}`);
+        const code = (url.searchParams.get('room') || '').toUpperCase();
+        const initData = url.searchParams.get('initData');
+        const devId = url.searchParams.get('dev');
+        let parsed = verifyInitData(initData, BOT_TOKEN);
+        if (!parsed && DEV && devId) parsed = { user: { id: Number(devId), first_name: `Test ${devId}` } };
+        if (!parsed?.user) return socket.close(4001, 'Auth required');
+        const user = await db.upsertUser(parsed.user);
+        const room = roomsMod.joinRoom(code, user);
+        if (!room || room.error) return socket.close(4404, room?.error || 'Room not found');
+
+        if (!voiceRooms.has(code)) voiceRooms.set(code, new Map());
+        const peers = voiceRooms.get(code);
+        const existing = peers.get(String(user.id));
+        if (existing?.readyState === WebSocket.OPEN) existing.close();
+        peers.set(String(user.id), socket);
+        socket.userId = String(user.id);
+        socket.roomCode = code;
+
+        const relay = (message) => {
+          if (message.to) {
+            const peer = peers.get(String(message.to));
+            if (peer?.readyState === WebSocket.OPEN) peer.send(JSON.stringify(message));
+            return;
+          }
+          for (const [peerId, peer] of peers) {
+            if (peerId !== socket.userId && peer.readyState === WebSocket.OPEN) peer.send(JSON.stringify(message));
+          }
+        };
+        socket.on('message', (raw) => {
+          let message;
+          try { message = JSON.parse(raw.toString()); } catch { return; }
+          if (!['offer', 'answer', 'ice', 'mute'].includes(message.type)) return;
+          relay({ ...message, from: socket.userId });
+        });
+        socket.on('close', () => {
+          peers.delete(socket.userId);
+          relay({ type: 'peer-left', from: socket.userId });
+          if (!peers.size) voiceRooms.delete(code);
+        });
+
+        relay({ type: 'peer-joined', from: socket.userId });
+
+        socket.send(JSON.stringify({
+          type: 'voice-ready',
+          selfId: socket.userId,
+          peerIds: [...peers.keys()].filter((id) => id !== socket.userId),
+        }));
+      } catch (e) {
+        console.error('Voice websocket error:', e);
+        socket.close(1011, 'Voice connection failed');
+      }
+    });
+  }
   return app;
 }
 

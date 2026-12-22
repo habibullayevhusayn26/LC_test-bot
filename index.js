@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
 import express from 'express';
+import { createServer as createHttpServer } from 'node:http';
 import { webhookCallback } from 'grammy';
 import { createBot, setupBot } from './src/bot.js';
 import { createServer } from './src/server.js';
@@ -42,9 +43,10 @@ if (USE_WEBHOOK) {
   }));
 }
 
-createServer(app, bot, { botUsername, webappUrl: WEBAPP_URL });
+const httpServer = createHttpServer(app);
+createServer(app, bot, { botUsername, webappUrl: WEBAPP_URL, httpServer });
 
-const server = app.listen(PORT, async () => {
+const server = httpServer.listen(PORT, async () => {
   console.log(`🌐 Server: http://localhost:${PORT}`);
   console.log(`🔗 Mini app URL: ${WEBAPP_URL || '(sozlanmagan!)'}`);
 

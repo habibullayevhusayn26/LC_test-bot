@@ -627,6 +627,9 @@ Views.rooms = (el) => {
 
 Views.room = (el, { code }) => {
   let room = null, offset = 0, poll = null, tickIv = null, streamController = null, lastMsgCount = -1, recorder = null, wasRecording = false;
+  let voiceSocket = null, localStream = null, voiceStarted = false, voiceMuted = false;
+  const voicePeers = new Map();
+  const iceCandidates = new Map();
   const notesKey = `notes_${code}`;
   el.innerHTML = `
     ${header('Xona', 'Ulanmoqda…')}
@@ -641,6 +644,14 @@ Views.room = (el, { code }) => {
       <h3>📝 Qaydlarim</h3>
       <textarea class="textarea" id="notes" placeholder="Kalit so‘zlar, g‘oyalar... (faqat sizga ko‘rinadi)"></textarea>
       <details class="mt"><summary class="muted">💬 Lug‘at yordami</summary><div class="tagline mt">${S.content.phrases.slice(0, 7).flatMap((g) => g.items.slice(0, 2)).map((p) => `<span>${esc(p)}</span>`).join('')}</div></details>
+    </div>
+    <div class="card" id="voiceCard">
+      <div class="flex between"><h3 class="mb0">🎙 Jonli ovoz</h3><span class="badge" id="voiceStatus">Ulanmagan</span></div>
+      <div class="row2 mt">
+        <button class="btn primary" id="voiceJoin">${icon('mic')}Qo‘shilish</button>
+        <button class="btn ghost" id="voiceMute" disabled>${icon('mic')}Ovoz: yoqilgan</button>
+      </div>
+      <div id="voiceAudios"></div>
     </div>
     <div class="card">
       <h3>Chat</h3>
@@ -669,6 +680,115 @@ Views.room = (el, { code }) => {
   $('#send', el).onclick = () => { const t = $('#msg', el).value.trim(); if (!t) return; $('#msg', el).value = ''; act('message', { text: t }); };
   $('#msg', el).onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#send', el).click(); } };
   $('#leave', el).onclick = async () => { await act('leave'); toast('Xonadan chiqdingiz'); back(); };
+
+  function sendVoice(message) {
+    if (voiceSocket?.readyState === WebSocket.OPEN) voiceSocket.send(JSON.stringify(message));
+  }
+
+  async function createVoicePeer(peerId, offer) {
+    if (voicePeers.has(peerId)) return voicePeers.get(peerId);
+    const config = await api('/voice/config').catch(() => ({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] }));
+    const pc = new RTCPeerConnection(config);
+    voicePeers.set(peerId, pc);
+    localStream?.getTracks().forEach((track) => pc.addTrack(track, localStream));
+    pc.onicecandidate = ({ candidate }) => {
+      if (candidate) sendVoice({ type: 'ice', to: peerId, candidate: candidate.toJSON() });
+    };
+    pc.ontrack = ({ streams }) => {
+      let audio = $(`#voice-${peerId}`, el);
+      if (!audio) {
+        audio = document.createElement('audio');
+        audio.id = `voice-${peerId}`;
+        audio.autoplay = true;
+        audio.controls = true;
+        $('#voiceAudios', el).appendChild(audio);
+      }
+      audio.srcObject = streams[0];
+    };
+    pc.onconnectionstatechange = () => {
+      if (['failed', 'closed', 'disconnected'].includes(pc.connectionState)) {
+        voicePeers.delete(peerId);
+        $(`#voice-${peerId}`, el)?.remove();
+      }
+    };
+    if (offer) {
+      await pc.setRemoteDescription(offer);
+      for (const candidate of iceCandidates.get(peerId) || []) await pc.addIceCandidate(candidate);
+      iceCandidates.delete(peerId);
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      sendVoice({ type: 'answer', to: peerId, sdp: pc.localDescription });
+    }
+    return pc;
+  }
+
+  async function startVoice() {
+    if (voiceStarted) return;
+    voiceStarted = true;
+    $('#voiceStatus', el).textContent = 'Mikrofon so‘ralmoqda…';
+    try {
+      localStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+      $('#voiceMute', el).disabled = false;
+      const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const params = new URLSearchParams({ room: code });
+      if (tg?.initData) params.set('initData', tg.initData);
+      else params.set('dev', devUser());
+      voiceSocket = new WebSocket(`${protocol}//${location.host}/voice?${params}`);
+      voiceSocket.onopen = () => { $('#voiceStatus', el).textContent = 'Ulanmoqda…'; };
+      voiceSocket.onclose = () => { $('#voiceStatus', el).textContent = 'Ulanmagan'; };
+      voiceSocket.onmessage = async ({ data }) => {
+        let message;
+        try { message = JSON.parse(data); } catch { return; }
+        if (message.type === 'voice-ready') {
+          voiceSocket.userId = message.selfId;
+          $('#voiceStatus', el).textContent = 'Jonli';
+          for (const peerId of message.peerIds) {
+            const pc = await createVoicePeer(peerId, null);
+            const offer = await pc.createOffer();
+            await pc.setLocalDescription(offer);
+            sendVoice({ type: 'offer', to: peerId, sdp: pc.localDescription });
+          }
+        } else if (message.type === 'offer') {
+          await createVoicePeer(message.from, message.sdp);
+        } else if (message.type === 'answer') {
+          const pc = voicePeers.get(message.from);
+          await pc?.setRemoteDescription(message.sdp);
+          for (const candidate of iceCandidates.get(message.from) || []) await pc?.addIceCandidate(candidate);
+          iceCandidates.delete(message.from);
+        } else if (message.type === 'ice') {
+          const pc = voicePeers.get(message.from);
+          if (pc?.remoteDescription) await pc.addIceCandidate(message.candidate);
+          else {
+            if (!iceCandidates.has(message.from)) iceCandidates.set(message.from, []);
+            iceCandidates.get(message.from).push(message.candidate);
+          }
+        } else if (message.type === 'peer-left') {
+          voicePeers.get(message.from)?.close();
+          voicePeers.delete(message.from);
+          $(`#voice-${message.from}`, el)?.remove();
+        } else if (message.type === 'peer-joined') {
+          if (message.from !== voiceSocket?.userId) {
+            const pc = await createVoicePeer(message.from, null);
+            const offer = await pc.createOffer();
+            await pc.setLocalDescription(offer);
+            sendVoice({ type: 'offer', to: message.from, sdp: pc.localDescription });
+          }
+        }
+      };
+      voiceSocket.onerror = () => toast('Ovozli ulanish xatosi');
+    } catch (e) {
+      voiceStarted = false;
+      $('#voiceStatus', el).textContent = 'Ulanmagan';
+      toast(e.message || 'Mikrofon ruxsati berilmadi');
+    }
+  }
+
+  $('#voiceJoin', el).onclick = startVoice;
+  $('#voiceMute', el).onclick = () => {
+    voiceMuted = !voiceMuted;
+    localStream?.getAudioTracks().forEach((track) => { track.enabled = !voiceMuted; });
+    $('#voiceMute', el).textContent = voiceMuted ? 'Ovoz: o‘chiq' : 'Ovoz: yoqilgan';
+  };
 
   function timerLeft() {
     if (!room?.timer) return room?.question?.time || 60;
@@ -836,6 +956,9 @@ Views.room = (el, { code }) => {
   onLeave(() => {
     clearInterval(poll); clearInterval(tickIv);
     streamController?.abort();
+    voiceSocket?.close();
+    for (const pc of voicePeers.values()) pc.close();
+    localStream?.getTracks().forEach((track) => track.stop());
     if (recorder) recorder.then((mr) => mr?.state !== 'inactive' && mr?.stop());
   });
 };
