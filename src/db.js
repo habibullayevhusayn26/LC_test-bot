@@ -55,7 +55,7 @@ export async function upsertUser(tg) {
         firstName: tg.first_name || 'Foydalanuvchi',
         lastName: tg.last_name || '',
         username: tg.username || null,
-        ...(tg.photo_url ? { photo: tg.photo_url } : {}),
+        ...(typeof tg.photo_url === 'string' && /^https?:\/\//i.test(tg.photo_url) ? { photo: tg.photo_url } : {}),
         seenAt: now,
       },
       $setOnInsert: {

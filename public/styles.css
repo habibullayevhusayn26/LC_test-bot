@@ -195,7 +195,7 @@ svg { display: block; }
 .member.speaking { outline: 2px solid var(--orange); }
 .member .n { flex: 1; font-weight: 600; }
 .avatar { width: 38px; height: 38px; border-radius: 50%; flex: none; background: var(--grad); color: #1a1205; display: grid; place-items: center; font-weight: 800; overflow: hidden; }
-.avatar img { width: 100%; height: 100%; object-fit: cover; }
+.avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .badge { font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 99px; background: var(--card); color: var(--muted); }
 .badge.on { background: rgba(34,197,94,.15); color: #86efac; }
 .badge.or { background: var(--orange-soft); color: var(--orange-2); }

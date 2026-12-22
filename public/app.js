@@ -84,7 +84,12 @@ function toast(msg, ms = 2600) {
 }
 function loading(on, text = 'Yuklanmoqda…') { $('#loader').classList.toggle('show', !!on); $('#loader p').textContent = text; }
 async function withLoad(fn, text) { loading(true, text); try { return await fn(); } catch (e) { toast(e.message || 'Xato'); notifyH('error'); } finally { loading(false); } }
-const avatar = (name, photo) => `<div class="avatar">${photo ? `<img src="${esc(photo)}" alt="">` : esc((name || '?')[0].toUpperCase())}</div>`;
+const safeInitial = (name) => (String(name || '?').trim()[0] || '?').toUpperCase();
+const avatar = (name, photo) => {
+  const initial = safeInitial(name);
+  const url = typeof photo === 'string' && /^https?:\/\//i.test(photo) ? photo : '';
+  return `<div class="avatar" data-initial="${esc(initial)}">${url ? `<img src="${esc(url)}" alt="" referrerpolicy="no-referrer" onerror="this.remove();this.parentElement.textContent=this.parentElement.dataset.initial">` : esc(initial)}</div>`;
+};
 const header = (title, sub, back = true) => `<div class="head">${back ? `<button class="back" data-back>${icon('back')}</button>` : ''}<div><h1>${esc(title)}</h1>${sub ? `<p>${esc(sub)}</p>` : ''}</div></div>`;
 const rowItem = (ic, title, sub, attrs = '') => `<button class="row" ${attrs}><span class="ic">${icon(ic)}</span><span class="tx"><b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</span><span class="chev">${icon('chev')}</span></button>`;
 const subtitle = () => `${S.content.questions.length} ta real savol · IELTS & CEFR`;
