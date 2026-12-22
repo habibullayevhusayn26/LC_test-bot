@@ -380,7 +380,7 @@ Views.practice = (el, params) => {
           limit: 'AI limiti vaqtincha tugagan',
           error: 'AI javob bermadi',
         }[r.reason] || 'AI javob bermadi';
-        toast(`${why} — bazadan savol berildi${S.me?.isAdmin && r.reason !== 'limit' ? ' (Admin panel → AI ni tekshirish)' : ''}`, 4000);
+        toast(`${why} — bazadan savol berildi${S.me?.isAdmin && r.reason !== 'limit' ? ' (botda /admin → AI)' : ''}`, 4000);
       }
     }, 'AI savol tayyorlamoqda…');
   }
@@ -905,7 +905,7 @@ Views.chat = (el) => {
   const history = JSON.parse(sessionStorage.getItem('aiChat') || '[]');
   const level = { 'IELTS': S.me?.goal?.target >= '7' ? 'B2' : 'B1', 'CEFR': 'B1' }[S.me?.goal?.exam] || 'B1';
   el.innerHTML = `${header('Erkin AI suhbat', `Daraja: ${level} · ingliz tilida gaplashing`)}
-    ${!S.aiEnabled ? '<div class="notice">AI hali ulanmagan. Admin AI kalitini (GEMINI_API_KEY) sozlashi kerak.</div>' : ''}
+    ${!S.aiEnabled ? '<div class="notice">AI hali ulanmagan. Admin botda /admin orqali Gemini kalitini qo‘shishi kerak.</div>' : ''}
     <div class="card"><div class="chat chat-full" id="chat"></div>
       <div class="composer">
         <textarea class="textarea" id="m" rows="1" placeholder="Type in English..."></textarea>
@@ -1063,7 +1063,6 @@ Views.profile = (el) => {
       <div class="chips" id="gt"></div>
       <button class="btn primary sm" id="save">Saqlash</button>
     </div>
-    ${me.isAdmin ? `<div class="list">${rowItem('key', 'Admin panel', 'Sozlamalar, AI, statistika', 'id="adm"')}</div>` : ''}
     <div class="card small muted">
       <b style="color:var(--text)">🎙 Mikrofon ishlamayaptimi?</b><br>
       Telegram → Sozlamalar → Maxfiylik → Mikrofon ruxsatini yoqing. Ba’zi telefonlarda ovoz matnga o‘girilmaydi — unda javobni yozib kiriting, audio esa botga saqlanadi.
@@ -1077,76 +1076,7 @@ Views.profile = (el) => {
   };
   $$('#ge button', el).forEach((b) => (b.onclick = () => { goal.exam = b.dataset.e; if (!targets[goal.exam].includes(goal.target)) goal.target = targets[goal.exam][1]; draw(); }));
   $('#save', el).onclick = () => withLoad(async () => { S.me = await api('/me', { method: 'PUT', body: { goal } }); toast('✅ Saqlandi'); notifyH(); });
-  if (me.isAdmin) $('#adm', el).onclick = () => go('admin');
   draw();
-};
-
-/* ---------- Admin panel ---------- */
-Views.admin = (el) => {
-  el.innerHTML = `${header('Admin panel', 'Sozlamalar va statistika')}<div id="ab"></div>`;
-  const box = $('#ab', el);
-  const draw = (d) => {
-    const s = d.settings;
-    const keyBadge = (ok) => `<span class="badge ${ok ? 'on' : ''}">${ok ? 'kalit bor' : 'kalit yo‘q'}</span>`;
-    box.innerHTML = `
-      <div class="stats">
-        <div class="stat">${icon('users')}<b>${d.stats.users}</b><span>foydalanuvchi</span></div>
-        <div class="stat">${icon('flame')}<b>${d.stats.activeToday}</b><span>bugun faol</span></div>
-        <div class="stat">${icon('mic')}<b>${d.stats.attemptsToday}</b><span>bugungi javob</span></div>
-        <div class="stat">${icon('star')}<b>${d.stats.attempts}</b><span>jami javob</span></div>
-        <div class="stat">${icon('key')}<b>${d.stats.rooms}</b><span>ochiq xona</span></div>
-        <div class="stat">${icon('bot')}<b style="font-size:16px;color:${d.aiActive ? '#86efac' : '#fca5a5'}">${d.aiActive ? 'Ishlayapti' : 'O‘chiq'}</b><span>AI holati</span></div>
-      </div>
-      <div class="card">
-        <h3>🏫 Markaz</h3>
-        <div class="label" style="margin-bottom:6px">Markaz nomi (botda va ilovada)</div>
-        <input class="input" id="cn" maxlength="60" value="${esc(s.centerName)}">
-      </div>
-      <div class="card">
-        <h3>🤖 AI sozlamalari</h3>
-        <div class="seg" id="prov">
-          <button data-p="gemini">Gemini</button><button data-p="anthropic">Claude</button><button data-p="off">O‘chiq</button>
-        </div>
-        <div class="flex between"><span class="label">Gemini modeli</span>${keyBadge(d.keys.gemini)}</div>
-        <input class="input mt" id="gm" maxlength="80" value="${esc(s.geminiModel)}" style="margin-bottom:14px">
-        <div class="flex between"><span class="label">Claude modeli</span>${keyBadge(d.keys.anthropic)}</div>
-        <input class="input mt" id="cm" maxlength="80" value="${esc(s.claudeModel)}" style="margin-bottom:14px">
-        <div class="label" style="margin-bottom:6px">Bitta o‘quvchiga kunlik AI so‘rovlar limiti</div>
-        <input class="input" id="lim" type="number" min="0" max="1000" value="${s.aiDailyLimit}">
-        <p class="muted small mb0" style="margin:10px 0 0">Kalitlar xavfsizlik uchun faqat serverdagi .env / Render Environment’da saqlanadi.</p>
-        <button class="btn ghost orange sm mt" id="testAi">${icon('sparkles')}AI ni tekshirish</button>
-        <div id="testOut"></div>
-        ${d.aiStatus?.lastError ? `<div class="notice mt" style="margin-bottom:0;word-break:break-word"><b>Oxirgi AI xatosi</b> (${new Date(d.aiStatus.lastErrorAt).toLocaleString()}):<br>${esc(d.aiStatus.lastError)}</div>` : ''}
-      </div>
-      <div class="card">
-        <h3>👮 Qo‘shimcha adminlar</h3>
-        ${d.isOwner
-          ? `<textarea class="textarea" id="adms" placeholder="Telegram ID’lar, vergul yoki yangi qatordan">${esc(s.admins.join('\n'))}</textarea>
-             <p class="muted small mb0" style="margin:8px 0 0">Asosiy ega .env dagi ADMIN_IDS orqali belgilanadi.</p>`
-          : `<p class="muted small mb0">${s.admins.length} ta admin. Ro‘yxatni faqat asosiy ega o‘zgartira oladi.</p>`}
-      </div>
-      <button class="btn primary" id="saveS">${icon('check')}Saqlash</button>
-      <div class="card small muted mt2"><b style="color:var(--text)">Bot buyruqlari:</b><br>/stats — statistika<br>/broadcast matn — hammaga xabar (yoki xabarga reply qilib)</div>`;
-    let prov = s.aiProvider;
-    const segDraw = () => $$('#prov button', box).forEach((b) => b.classList.toggle('on', b.dataset.p === prov));
-    $$('#prov button', box).forEach((b) => (b.onclick = () => { prov = b.dataset.p; segDraw(); }));
-    segDraw();
-    $('#testAi', box).onclick = () => withLoad(async () => {
-      const r = await api('/admin/test-ai', { method: 'POST' });
-      $('#testOut', box).innerHTML = r.ok
-        ? `<div class="notice mt" style="margin-bottom:0;background:rgba(34,197,94,.1);border-color:rgba(34,197,94,.4);color:#86efac">✅ AI ishlayapti (${esc(r.model)})</div>`
-        : `<div class="notice mt" style="margin-bottom:0;word-break:break-word">❌ ${esc(r.error)}</div>`;
-      r.ok ? notifyH() : notifyH('error');
-    }, 'AI tekshirilmoqda…');
-    $('#saveS', box).onclick = () => withLoad(async () => {
-      const body = { centerName: $('#cn', box).value, aiProvider: prov, geminiModel: $('#gm', box).value, claudeModel: $('#cm', box).value, aiDailyLimit: $('#lim', box).value };
-      if (d.isOwner) body.admins = $('#adms', box).value;
-      const nd = await api('/admin/settings', { method: 'PUT', body });
-      S.center = nd.settings.centerName; S.aiEnabled = nd.aiActive;
-      draw(nd); toast('✅ Saqlandi'); notifyH();
-    });
-  };
-  withLoad(async () => draw(await api('/admin')));
 };
 
 /* ================================================================

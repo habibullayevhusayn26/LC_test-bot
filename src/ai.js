@@ -1,64 +1,179 @@
 // AI Examiner: baholash, savol yaratish va erkin suhbat.
-// Provayder: Google Gemini (bepul tarif) yoki Anthropic Claude.
-// Kalit bo'lmasa, limit tugasa yoki xato bo'lsa — oddiy (heuristik) baholashga o'tadi.
-import { GoogleGenAI, ApiError } from '@google/genai';
+// Provayder: Google Gemini (bir nechta kalit, navbat bilan) yoki Anthropic Claude.
+// Kalit bo'lmasa, hamma kalitlar limiti tugasa yoki xato bo'lsa — oddiy (heuristik) baholashga o'tadi.
+import { GoogleGenAI } from '@google/genai';
 import Anthropic from '@anthropic-ai/sdk';
 import { bandToCefr } from './content.js';
 import { pick } from './questions.js';
+import { settings, maskKey, keyId } from './settings.js';
 
-import { settings } from './settings.js';
-
-// Kalitlar .env da, provayder va model esa admin paneldan (settings) olinadi
 // Render'ga ko'chirishda tushib qoladigan bo'sh joy / qo'shtirnoqlarni tozalash
 const cleanKey = (v) => String(v || '').trim().replace(/^[A-Z_]+\s*=\s*/, '').replace(/^["']|["']$/g, '').trim();
-const GEMINI_KEY = cleanKey(process.env.GEMINI_API_KEY);
+const ENV_GEMINI_KEY = cleanKey(process.env.GEMINI_API_KEY);
 const CLAUDE_KEY = cleanKey(process.env.ANTHROPIC_API_KEY);
+const claudeClient = CLAUDE_KEY ? new Anthropic({ apiKey: CLAUDE_KEY }) : null;
 
-export const hasKey = { gemini: !!GEMINI_KEY, anthropic: !!CLAUDE_KEY };
-const geminiClient = hasKey.gemini ? new GoogleGenAI({ apiKey: GEMINI_KEY }) : null;
-const claudeClient = hasKey.anthropic ? new Anthropic({ apiKey: CLAUDE_KEY }) : null;
-
-// Diagnostika: admin panelda ko'rsatiladi
+// Diagnostika (bot admin panelida ko'rsatiladi)
 export const aiStatus = { lastError: null, lastErrorAt: null, lastOkAt: null };
 
-export function logAiStatus() {
-  const s = settings();
-  const key = s.aiProvider === 'gemini' ? hasKey.gemini : s.aiProvider === 'anthropic' ? hasKey.anthropic : false;
-  if (s.aiProvider === 'off') console.log('🤖 AI: admin panelda o\'chirilgan');
-  else if (!key) console.warn(`⚠️  AI: provayder "${s.aiProvider}", lekin uning kaliti Environment'da yo'q — oddiy baholash ishlaydi`);
-  else console.log(`🤖 AI: ${s.aiProvider} (${s.aiProvider === 'gemini' ? s.geminiModel : s.claudeModel})`);
+/* ================= Gemini kalitlar navbati ================= */
+// Har bir kalit holati: { until, reason: 'limit'|'invalid', error, okAt, uses }
+const keyState = new Map();
+const clients = new Map();
+let makeClient = (key) => new GoogleGenAI({ apiKey: key });
+export const _setGeminiFactory = (fn) => { makeClient = fn; clients.clear(); }; // faqat testlar uchun
+const clientFor = (key) => {
+  if (!clients.has(key)) clients.set(key, makeClient(key));
+  return clients.get(key);
+};
+let cursor = 0; // hozir ishlatilayotgan kalit (limit tugaguncha shu kalit)
+
+// .env dagi kalit (bo'lsa) + bot orqali qo'shilgan kalitlar
+export function geminiKeys() {
+  return [...new Set([...(ENV_GEMINI_KEY ? [ENV_GEMINI_KEY] : []), ...settings().geminiKeys.map((k) => k.key)])];
+}
+const isUsable = (key) => !(keyState.get(key)?.until > Date.now());
+const usableKeys = () => geminiKeys().filter(isUsable);
+
+// Gemini kunlik limitlari Tinch okean vaqti bilan yarim tunda yangilanadi
+function msToPacificMidnight() {
+  const now = new Date();
+  const la = new Date(now.toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }));
+  const next = new Date(la);
+  next.setHours(24, 0, 0, 0);
+  return Math.max(60_000, next - la);
 }
 
-// Sababni aniqlash: off (kalit/provayder yo'q) | limit | error
+function classify(e) {
+  const msg = String(e?.message || '');
+  const st = e?.status;
+  if (st === 429 || /RESOURCE_EXHAUSTED|quota/i.test(msg)) return 'limit';
+  if (st === 401 || st === 403 || /API_KEY_INVALID|API key not valid|PERMISSION_DENIED|API_KEY_.*EXPIRED/i.test(msg)) return 'invalid';
+  return 'other';
+}
+
+function markBad(key, kind, e) {
+  const msg = String(e?.message || e).slice(0, 300);
+  const daily = /PerDay|per.?day|daily/i.test(msg);
+  const until = kind === 'invalid' ? Date.now() + 6 * 3600_000 : Date.now() + (daily ? msToPacificMidnight() : 60_000);
+  keyState.set(key, { ...keyState.get(key), until, reason: kind, daily, error: msg });
+  console.warn(`🔑 Gemini kalit ${maskKey(key)}: ${kind === 'invalid' ? 'yaroqsiz' : daily ? 'kunlik limit tugadi' : 'daqiqalik limit'} — keyingi kalitga o'tildi`);
+}
+
+function markOk(key) {
+  const st = keyState.get(key) || {};
+  keyState.set(key, { ...st, until: 0, reason: null, error: null, okAt: Date.now(), uses: (st.uses || 0) + 1 });
+}
+
+// So'rovni kalitlar bo'ylab bajarish: limit/yaroqsiz bo'lsa keyingisiga o'tadi
+async function withGemini(fn) {
+  const keys = geminiKeys();
+  let lastErr = null;
+  for (let i = 0; i < keys.length; i++) {
+    const idx = (cursor + i) % keys.length;
+    const key = keys[idx];
+    if (!isUsable(key)) continue;
+    try {
+      const out = await fn(clientFor(key));
+      cursor = idx;
+      markOk(key);
+      return out;
+    } catch (e) {
+      const kind = classify(e);
+      if (kind === 'other') throw e; // model nomi xato va h.k. — kalitga bog'liq emas
+      markBad(key, kind, e);
+      lastErr = e;
+    }
+  }
+  const err = new Error(`Barcha Gemini kalitlari band (limit tugagan yoki yaroqsiz)${lastErr ? ': ' + String(lastErr.message).slice(0, 200) : ''}`);
+  err.status = 429;
+  throw err;
+}
+
+// Bot admin paneli uchun hisobot
+export function geminiKeyReport() {
+  const fromBot = new Map(settings().geminiKeys.map((k) => [k.key, k]));
+  return geminiKeys().map((key, i) => {
+    const st = keyState.get(key) || {};
+    const active = st.until > Date.now();
+    return {
+      n: i + 1,
+      id: keyId(key),
+      masked: maskKey(key),
+      source: fromBot.has(key) ? 'bot' : 'env',
+      status: active ? st.reason : st.okAt ? 'ok' : 'unknown',
+      until: active ? st.until : null,
+      daily: !!st.daily,
+      error: active ? st.error : null,
+      uses: st.uses || 0,
+      current: i === cursor % Math.max(1, geminiKeys().length),
+    };
+  });
+}
+
+// Bitta kalitni sinash (qo'shishdan oldin ham ishlatiladi)
+export async function testGeminiKey(key) {
+  try {
+    const res = await clientFor(key).models.generateContent({ model: settings().geminiModel, contents: 'Reply with: OK', config: { maxOutputTokens: 20 } });
+    markOk(key);
+    return { ok: true, reply: (res.text || '').trim().slice(0, 20) };
+  } catch (e) {
+    const kind = classify(e);
+    if (kind !== 'other') markBad(key, kind, e);
+    return { ok: false, kind, error: String(e?.message || e).slice(0, 300) };
+  }
+}
+
+export async function testAllGeminiKeys() {
+  const keys = geminiKeys();
+  const out = [];
+  for (const key of keys) out.push({ masked: maskKey(key), ...(await testGeminiKey(key)) });
+  return out;
+}
+
+/* ================= Umumiy ================= */
+function provider() {
+  const s = settings();
+  if (s.aiProvider === 'gemini' && geminiKeys().length) return { kind: 'gemini', model: s.geminiModel };
+  if (s.aiProvider === 'anthropic' && claudeClient) return { kind: 'anthropic', model: s.claudeModel };
+  return { kind: null, model: null };
+}
+export const aiEnabled = () => !!provider().kind;
+export const hasClaudeKey = () => !!claudeClient;
+
+let claudePausedUntil = 0;
+const available = () => {
+  const p = provider().kind;
+  if (p === 'gemini') return usableKeys().length > 0;
+  if (p === 'anthropic') return Date.now() > claudePausedUntil;
+  return false;
+};
+
+// Sababni aniqlash: off (kalit/provayder yo'q) | limit | null
 export function aiReason() {
   if (!aiEnabled()) return 'off';
-  if (Date.now() <= pausedUntil) return 'limit';
+  if (!available()) return 'limit';
   return null;
 }
 
-function active() {
+export function logAiStatus() {
   const s = settings();
-  if (s.aiProvider === 'gemini' && geminiClient) return { gemini: geminiClient, claude: null, model: s.geminiModel };
-  if (s.aiProvider === 'anthropic' && claudeClient) return { gemini: null, claude: claudeClient, model: s.claudeModel };
-  return { gemini: null, claude: null, model: null };
+  if (s.aiProvider === 'off') console.log("🤖 AI: admin panelda o'chirilgan");
+  else if (!aiEnabled()) console.warn(`⚠️  AI: provayder "${s.aiProvider}", lekin kalit yo'q — botda /admin orqali kalit qo'shing`);
+  else console.log(`🤖 AI: ${s.aiProvider} (${provider().model})${s.aiProvider === 'gemini' ? `, ${geminiKeys().length} ta kalit` : ''}`);
 }
-export const aiEnabled = () => !!active().model;
 
-// Limit tugaganda (429) bir muddat AI'ni chaqirmaymiz
-let pausedUntil = 0;
-const isRateLimit = (e) => (e instanceof ApiError && e.status === 429) || e?.status === 429;
 function handleError(where, e) {
   aiStatus.lastError = `${where}: ${e?.status ? `[${e.status}] ` : ''}${String(e?.message || e).slice(0, 500)}`;
   aiStatus.lastErrorAt = Date.now();
-  if (isRateLimit(e)) {
-    pausedUntil = Date.now() + 60_000;
-    console.warn(`⏳ ${where}: AI limiti tugadi (429), 1 daqiqa oddiy rejim.`);
+  if (e?.status === 429) {
+    if (provider().kind === 'anthropic') claudePausedUntil = Date.now() + 60_000;
+    console.warn(`⏳ ${where}: AI limiti tugadi — oddiy rejim.`);
     return 'limit';
   }
   console.error(`${where} xato:`, e?.message || e);
   return 'error';
 }
-const available = () => aiEnabled() && Date.now() > pausedUntil;
 
 // Gemini JSON-schema qo'llab-quvvatlamaydigan kalitlarni olib tashlash
 function stripSchema(s) {
@@ -70,23 +185,26 @@ function stripSchema(s) {
 }
 
 async function askJson({ system, user, schema, effort = 'medium', maxTokens = 8000 }) {
-  const { gemini, claude, model } = active();
-  if (gemini) {
-    const res = await gemini.models.generateContent({
-      model,
-      contents: user,
-      config: {
-        systemInstruction: system,
-        responseMimeType: 'application/json',
-        responseJsonSchema: stripSchema(schema),
-        temperature: 0.4,
-        maxOutputTokens: maxTokens,
-      },
+  const { kind, model } = provider();
+  if (kind === 'gemini') {
+    const out = await withGemini(async (g) => {
+      const res = await g.models.generateContent({
+        model,
+        contents: user,
+        config: {
+          systemInstruction: system,
+          responseMimeType: 'application/json',
+          responseJsonSchema: stripSchema(schema),
+          temperature: 0.4,
+          maxOutputTokens: maxTokens,
+        },
+      });
+      return res.text || '';
     });
     aiStatus.lastOkAt = Date.now();
-    return JSON.parse(res.text || '');
+    return JSON.parse(out);
   }
-  const res = await claude.beta.messages.create({
+  const res = await claudeClient.beta.messages.create({
     model,
     max_tokens: maxTokens,
     betas: ['server-side-fallback-2026-07-01'],
@@ -100,38 +218,43 @@ async function askJson({ system, user, schema, effort = 'medium', maxTokens = 80
   return JSON.parse(res.content.filter((b) => b.type === 'text').map((b) => b.text).join(''));
 }
 
-// Admin paneldagi "AI ni tekshirish" tugmasi uchun
+// Bot admin panelidagi "AI ni tekshirish" uchun
 export async function testAi() {
   const s = settings();
-  if (s.aiProvider === 'off') return { ok: false, error: 'AI admin panelda o\'chirilgan (provayder: O\'chiq).' };
-  if (!aiEnabled()) return { ok: false, error: `"${s.aiProvider}" uchun kalit serverda topilmadi. Render → Environment'ga ${s.aiProvider === 'gemini' ? 'GEMINI_API_KEY' : 'ANTHROPIC_API_KEY'} ni qo'shing va qayta deploy qiling.` };
+  if (s.aiProvider === 'off') return { ok: false, error: "AI admin panelda o'chirilgan." };
+  if (!aiEnabled()) {
+    return { ok: false, error: s.aiProvider === 'gemini' ? "Gemini kaliti yo'q. /admin → 🔑 Gemini kalitlari → ➕ qo'shing." : "ANTHROPIC_API_KEY serverda yo'q." };
+  }
   try {
-    const out = await askJson({
+    await askJson({
       system: 'Reply with JSON only.',
       user: 'Return {"question": "ok", "cue": []}',
       schema: { type: 'object', required: ['question', 'cue'], properties: { question: { type: 'string' }, cue: { type: 'array', items: { type: 'string' } } } },
       effort: 'low',
       maxTokens: 500,
     });
-    pausedUntil = 0;
-    return { ok: true, model: active().model, reply: out?.question };
+    claudePausedUntil = 0;
+    return { ok: true, model: provider().model };
   } catch (e) {
     handleError('Test', e);
-    return { ok: false, model: active().model, error: aiStatus.lastError };
+    return { ok: false, model: provider().model, error: aiStatus.lastError };
   }
 }
 
 async function askChat({ system, messages }) {
-  const { gemini, claude, model } = active();
-  if (gemini) {
-    const res = await gemini.models.generateContent({
-      model,
-      contents: messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
-      config: { systemInstruction: system, temperature: 0.8, maxOutputTokens: 2000 },
+  const { kind, model } = provider();
+  if (kind === 'gemini') {
+    const text = await withGemini(async (g) => {
+      const res = await g.models.generateContent({
+        model,
+        contents: messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+        config: { systemInstruction: system, temperature: 0.8, maxOutputTokens: 2000 },
+      });
+      return res.text || '';
     });
-    return (res.text || '').trim();
+    return text.trim();
   }
-  const res = await claude.beta.messages.create({
+  const res = await claudeClient.beta.messages.create({
     model,
     max_tokens: 2000,
     betas: ['server-side-fallback-2026-07-01'],
@@ -286,7 +409,7 @@ export async function chat({ history, level = 'B1' }) {
     .map((m) => ({ role: m.role, content: m.text.slice(0, 2000) }));
   while (msgs.length && msgs[0].role !== 'user') msgs.shift();
   if (!msgs.length) return { text: 'Hi! What would you like to talk about today?' };
-  if (!aiEnabled()) return { text: "AI hozircha ulanmagan. Admin GEMINI_API_KEY ni sozlashi kerak." };
+  if (!aiEnabled()) return { text: "AI hozircha ulanmagan. Admin botda /admin orqali Gemini kalitini qo'shishi kerak." };
   if (!available()) return { text: "⏳ AI limiti vaqtincha tugadi. Birozdan keyin yana yozing." };
   try {
     const text = await askChat({

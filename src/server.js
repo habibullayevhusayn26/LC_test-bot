@@ -9,7 +9,7 @@ import * as ai from './ai.js';
 import * as roomsMod from './rooms.js';
 import { QUESTIONS, EXAM_FORMATS, dailySet } from './questions.js';
 import { WORDS, PHRASES, LESSONS, SAMPLES, PRONUNCIATION } from './content.js';
-import { settings, updateSettings, isAdmin, isOwner } from './settings.js';
+import { settings, isAdmin } from './settings.js';
 
 const aiUsage = new Map(); // userId -> { day, n }
 
@@ -235,28 +235,7 @@ export function createServer(app, bot, { botUsername, webappUrl } = {}) {
     res.json(room ? roomsMod.roomView(room, req.user.id) : { left: true });
   });
 
-  // --- Admin panel ---
-  const adminOnly = (req, res, next) => (isAdmin(req.user.id) ? next() : res.status(403).json({ error: 'Faqat adminlar uchun' }));
-  const adminView = async (u) => ({
-    settings: settings(),
-    keys: ai.hasKey,
-    aiActive: ai.aiEnabled(),
-    aiStatus: ai.aiStatus,
-    isOwner: isOwner(u.id),
-    stats: { ...(await db.globalStats()), rooms: roomsMod.roomCount() },
-  });
-
-  api.get('/admin', adminOnly, h(async (req, res) => res.json(await adminView(req.user))));
-
-  api.put('/admin/settings', adminOnly, h(async (req, res) => {
-    const patch = { ...(req.body || {}) };
-    if (!isOwner(req.user.id)) delete patch.admins; // adminlar ro'yxatini faqat egasi o'zgartiradi
-    await updateSettings(patch);
-    res.json(await adminView(req.user));
-  }));
-
-  api.post('/admin/test-ai', adminOnly, h(async (req, res) => res.json(await ai.testAi())));
-
+  api.use((req, res) => res.status(404).json({ error: 'Topilmadi' }));
   app.use('/api', api);
   app.get('/health', (req, res) => res.json({ ok: true, rooms: roomsMod.roomCount(), uptime: Math.round(process.uptime()) }));
   app.use((err, req, res, next) => {
