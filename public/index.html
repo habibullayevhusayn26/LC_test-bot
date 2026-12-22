@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <title>Speaking</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <main id="screen" class="screen"></main>
+
+  <nav class="tabbar" id="tabbar">
+    <button data-tab="home"><span class="ico" data-icon="home"></span><span>Bosh sahifa</span></button>
+    <button data-tab="speaking"><span class="ico" data-icon="mic"></span><span>Speaking</span></button>
+    <button data-tab="words"><span class="ico" data-icon="book"></span><span>So‘zlar</span></button>
+    <button data-tab="rating"><span class="ico" data-icon="trophy"></span><span>Reyting</span></button>
+    <button data-tab="profile"><span class="ico" data-icon="user"></span><span>Profil</span></button>
+  </nav>
+
+  <div id="toast" class="toast"></div>
+  <div id="loader" class="loader"><div class="spinner"></div><p>Yuklanmoqda…</p></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

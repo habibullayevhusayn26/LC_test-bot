@@ -1,0 +1,252 @@
+// Mini app uchun HTTP API + statik fayllar
+import express from 'express';
+import path from 'node:path';
+import { InputFile, InlineKeyboard } from 'grammy';
+import { verifyInitData } from './auth.js';
+import * as db from './db.js';
+import * as ai from './ai.js';
+import * as roomsMod from './rooms.js';
+import { QUESTIONS, EXAM_FORMATS, dailySet } from './questions.js';
+import { WORDS, PHRASES, LESSONS, SAMPLES, PRONUNCIATION } from './content.js';
+import { settings, updateSettings, isAdmin, isOwner } from './settings.js';
+
+const aiUsage = new Map(); // userId -> { day, n }
+
+function aiQuota(u) {
+  const limit = settings().aiDailyLimit;
+  const day = new Date().toISOString().slice(0, 10);
+  let rec = aiUsage.get(u.id);
+  if (!rec || rec.day !== day) aiUsage.set(u.id, (rec = { day, n: 0 }));
+  if (rec.n >= limit) return false;
+  rec.n++;
+  return true;
+}
+
+// async handler xatolarini express'ga uzatish
+const h = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+
+export function createServer(app, bot, { botUsername, webappUrl } = {}) {
+  const BOT_TOKEN = process.env.BOT_TOKEN;
+  const DEV = process.env.DEV_MODE === 'true';
+  const WEBAPP_URL = webappUrl;
+
+  app.disable('x-powered-by');
+  app.use(express.static(path.resolve('public'), {
+    index: 'index.html',
+    maxAge: '1h',
+    setHeaders: (res, p) => { if (p.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache'); },
+  }));
+
+  // --- Auth ---
+  const auth = h(async (req, res, next) => {
+    const initData = req.get('x-telegram-init-data');
+    let parsed = verifyInitData(initData, BOT_TOKEN);
+    if (!parsed && DEV && !initData) {
+      const devId = req.get('x-dev-user') || '1';
+      parsed = { user: { id: Number(devId), first_name: `Test ${devId}`, username: `test${devId}` } };
+    }
+    if (!parsed?.user) return res.status(401).json({ error: 'Telegram orqali oching' });
+    req.user = await db.upsertUser(parsed.user);
+    if (req.user.blocked) await db.setBlocked(req.user.id, false); // appni ochgan bo'lsa — botni qayta yoqqan
+    req.startParam = parsed.startParam;
+    next();
+  });
+
+  const api = express.Router();
+  api.use(express.json({ limit: '200kb' }));
+  api.use(auth);
+
+  const aiGuard = (req, res, next) =>
+    aiQuota(req.user) ? next() : res.status(429).json({ error: `Bugungi AI limiti tugadi (${settings().aiDailyLimit} ta). Ertaga qayta urinib ko'ring.` });
+
+  const me = async (u) => ({
+    id: u.id, firstName: u.firstName, username: u.username, photo: u.photo, xp: u.xp, isAdmin: isAdmin(u.id),
+    streak: u.lastActive === new Date().toISOString().slice(0, 10) || u.lastActive === new Date(Date.now() - 864e5).toISOString().slice(0, 10) ? u.streak : 0,
+    goal: u.goal, words: u.words, partner: u.partner,
+    ...(await db.userStats(u)),
+    rank: await db.rankOf(u),
+  });
+
+  api.get('/bootstrap', h(async (req, res) => {
+    res.json({
+      me: await me(req.user),
+      center: settings().centerName,
+      aiEnabled: ai.aiEnabled(),
+      botUsername,
+      startParam: req.startParam || null,
+      daily: dailySet().map((q) => q.id),
+      content: { questions: QUESTIONS, formats: EXAM_FORMATS, words: WORDS, phrases: PHRASES, lessons: LESSONS, samples: SAMPLES, pronunciation: PRONUNCIATION },
+    });
+  }));
+
+  api.get('/me', h(async (req, res) => res.json(await me(req.user))));
+
+  api.put('/me', h(async (req, res) => {
+    const { goal } = req.body || {};
+    if (goal) {
+      await db.setFields(req.user, {
+        goal: { exam: goal.exam === 'CEFR' ? 'CEFR' : 'IELTS', target: String(goal.target || '').slice(0, 5) || req.user.goal?.target || '7.0' },
+      });
+    }
+    res.json(await me(req.user));
+  }));
+
+  // --- Speaking ---
+  api.post('/feedback', aiGuard, h(async (req, res) => {
+    const { question, answer, part, exam, durationSec, questionId } = req.body || {};
+    const text = String(answer || '').trim();
+    if (text.split(/\s+/).length < 3) return res.status(400).json({ error: 'Javob juda qisqa — kamida bir necha gap ayting yoki yozing.' });
+    const fb = await ai.evaluate({ question: String(question || '').slice(0, 500), answer: text.slice(0, 6000), part, exam, durationSec });
+    const xp = 10 + Math.round(fb.band * 2);
+    await db.addXp(req.user, xp);
+    await db.addAttempt(req.user, { kind: 'practice', questionId: questionId || null, band: fb.band });
+    res.json({ ...fb, xp });
+  }));
+
+  api.post('/exam/evaluate', aiGuard, h(async (req, res) => {
+    const { exam, items } = req.body || {};
+    if (!Array.isArray(items) || !items.length) return res.status(400).json({ error: "Javoblar yo'q" });
+    const clean = items.slice(0, 12).map((i) => ({ part: String(i.part), question: String(i.question || '').slice(0, 500), answer: String(i.answer || '').slice(0, 5000) }));
+    const fb = await ai.evaluateExam({ exam: exam === 'CEFR' ? 'CEFR' : 'IELTS', items: clean });
+    const xp = 50 + Math.round(fb.band * 5);
+    await db.addXp(req.user, xp);
+    await db.addAttempt(req.user, { kind: 'exam', exam, band: fb.band });
+    res.json({ ...fb, xp });
+  }));
+
+  api.post('/question', aiGuard, h(async (req, res) => {
+    const { exam, part, level, avoid } = req.body || {};
+    res.json(await ai.generateQuestion({ exam, part, level, avoid: Array.isArray(avoid) ? avoid.map(String) : [] }));
+  }));
+
+  api.post('/chat', aiGuard, h(async (req, res) => {
+    const { history, level } = req.body || {};
+    const out = await ai.chat({ history: Array.isArray(history) ? history : [], level: String(level || 'B1') });
+    await db.addXp(req.user, 1);
+    res.json(out);
+  }));
+
+  // Ovozli javobni foydalanuvchining Telegram chatiga yuborish (qurilmada saqlanadi)
+  api.post('/voice', express.raw({ type: ['audio/*', 'video/webm', 'application/octet-stream'], limit: '15mb' }), h(async (req, res) => {
+    if (!req.body?.length) return res.status(400).json({ error: "Audio yo'q" });
+    const ct = req.get('content-type') || '';
+    const ext = ct.includes('mp4') ? 'm4a' : ct.includes('ogg') ? 'ogg' : 'webm';
+    const caption = String(req.query.caption || '🎙 Speaking javobingiz').slice(0, 900);
+    try {
+      await bot.api.sendDocument(req.user.id, new InputFile(req.body, `speaking-${Date.now()}.${ext}`), { caption });
+      res.json({ ok: true });
+    } catch (e) {
+      console.error('Audio yuborishda xato:', e.message);
+      res.status(500).json({ error: "Botga yuborib bo'lmadi. Avval botga /start bosing." });
+    }
+  }));
+
+  // --- So'zlar ---
+  api.post('/words/:id', h(async (req, res) => {
+    const id = req.params.id;
+    if (!WORDS.some((w) => w.id === id)) return res.status(404).json({ error: "So'z topilmadi" });
+    const status = req.body?.status === 'known' ? 'known' : 'learning';
+    const wasKnown = req.user.words[id] === 'known';
+    await db.setWord(req.user, id, status);
+    if (status === 'known' && !wasKnown) await db.addXp(req.user, 2);
+    res.json({ ok: true, words: req.user.words, xp: req.user.xp });
+  }));
+
+  // --- Reyting ---
+  api.get('/leaderboard', h(async (req, res) => {
+    const list = await db.leaderboard(50);
+    const top = list.map((u, i) => ({ rank: i + 1, id: u.id, name: u.firstName, photo: u.photo, xp: u.xp, streak: u.streak, isMe: u.id === req.user.id }));
+    res.json({ top, me: await me(req.user) });
+  }));
+
+  // --- Partner qidirish (18+) ---
+  api.get('/partners', h(async (req, res) => {
+    const list = (await db.partnersLooking(req.user.id, 15 * 60_000))
+      .map((u) => ({ id: u.id, name: u.firstName, username: u.username, photo: u.photo, level: u.partner.level, goal: u.partner.goal, xp: u.xp }));
+    res.json({ list, mine: req.user.partner });
+  }));
+
+  api.post('/partners/status', h(async (req, res) => {
+    const { looking, level, goal, adult } = req.body || {};
+    if (looking && !adult) return res.status(400).json({ error: 'Partner qidirish faqat 18 yoshdan katta foydalanuvchilar uchun.' });
+    const partner = looking
+      ? { looking: true, level: String(level || 'B1').slice(0, 4), goal: String(goal || 'IELTS').slice(0, 20), since: Date.now() }
+      : null;
+    await db.setFields(req.user, { partner });
+    res.json({ ok: true, mine: partner });
+  }));
+
+  api.post('/partners/invite', h(async (req, res) => {
+    const target = await db.getUser(req.body?.to);
+    if (!target?.partner?.looking) return res.status(404).json({ error: 'Bu foydalanuvchi hozir partner qidirmayapti' });
+    const room = roomsMod.createRoom(req.user, { type: 'free', name: `${req.user.firstName} & ${target.firstName}` });
+    try {
+      const kb = new InlineKeyboard().webApp('🎙 Xonaga kirish', `${WEBAPP_URL}/?room=${room.code}`);
+      await bot.api.sendMessage(
+        target.id,
+        `👋 <b>${escapeHtml(req.user.firstName)}</b> sizni speaking mashqiga taklif qilmoqda!\nXona kodi: <code>${room.code}</code>`,
+        { parse_mode: 'HTML', reply_markup: kb },
+      );
+      res.json({ ok: true, room: roomsMod.roomView(room, req.user.id) });
+    } catch {
+      res.status(500).json({ error: "Taklif yuborilmadi: foydalanuvchi botni bloklagan bo'lishi mumkin." });
+    }
+  }));
+
+  // --- Xonalar (xotirada) ---
+  api.post('/rooms', (req, res) => {
+    const room = roomsMod.createRoom(req.user, req.body || {});
+    res.json(roomsMod.roomView(room, req.user.id));
+  });
+
+  api.post('/rooms/:code/join', (req, res) => {
+    const room = roomsMod.joinRoom(req.params.code, req.user);
+    if (!room) return res.status(404).json({ error: 'Bunday kodli xona topilmadi' });
+    if (room.error) return res.status(400).json(room);
+    res.json(roomsMod.roomView(room, req.user.id));
+  });
+
+  api.get('/rooms/:code', (req, res) => {
+    const room = roomsMod.joinRoom(req.params.code, req.user); // heartbeat
+    if (!room) return res.status(404).json({ error: 'Xona yopilgan' });
+    if (room.error) return res.status(400).json(room);
+    res.json(roomsMod.roomView(room, req.user.id));
+  });
+
+  api.post('/rooms/:code/action', (req, res) => {
+    const out = roomsMod.roomAction(req.params.code, req.user, req.body || {});
+    if (out.error) return res.status(400).json(out);
+    if (out.left) return res.json(out);
+    const room = roomsMod.getRoom(req.params.code);
+    res.json(room ? roomsMod.roomView(room, req.user.id) : { left: true });
+  });
+
+  // --- Admin panel ---
+  const adminOnly = (req, res, next) => (isAdmin(req.user.id) ? next() : res.status(403).json({ error: 'Faqat adminlar uchun' }));
+  const adminView = async (u) => ({
+    settings: settings(),
+    keys: ai.hasKey,
+    aiActive: ai.aiEnabled(),
+    isOwner: isOwner(u.id),
+    stats: { ...(await db.globalStats()), rooms: roomsMod.roomCount() },
+  });
+
+  api.get('/admin', adminOnly, h(async (req, res) => res.json(await adminView(req.user))));
+
+  api.put('/admin/settings', adminOnly, h(async (req, res) => {
+    const patch = { ...(req.body || {}) };
+    if (!isOwner(req.user.id)) delete patch.admins; // adminlar ro'yxatini faqat egasi o'zgartiradi
+    await updateSettings(patch);
+    res.json(await adminView(req.user));
+  }));
+
+  app.use('/api', api);
+  app.get('/health', (req, res) => res.json({ ok: true, rooms: roomsMod.roomCount(), uptime: Math.round(process.uptime()) }));
+  app.use((err, req, res, next) => {
+    console.error(err);
+    res.status(500).json({ error: 'Server xatosi' });
+  });
+  return app;
+}
+
+export const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));

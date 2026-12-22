@@ -1,0 +1,144 @@
+// MongoDB ma'lumotlar bazasi (MongoDB Atlas bepul M0 klasteri bilan ishlaydi)
+import { MongoClient } from 'mongodb';
+
+let client;
+let users; // { _id: telegramId(string), firstName, username, photo, xp, streak, lastActive, words:{}, goal:{}, partner, blocked, seenAt, joinedAt }
+let attempts; // { userId, at: Date, kind: 'practice'|'exam', questionId?, exam?, band }
+
+export async function connectDb() {
+  const uri = process.env.MONGODB_URI;
+  if (!uri) throw new Error('MONGODB_URI topilmadi (.env ga MongoDB Atlas ulanish satrini yozing)');
+  client = new MongoClient(uri, { maxPoolSize: 10, serverSelectionTimeoutMS: 15000 });
+  await client.connect();
+  const db = client.db(process.env.MONGODB_DB || 'speaking_bot');
+  users = db.collection('users');
+  attempts = db.collection('attempts');
+  await Promise.all([
+    users.createIndex({ xp: -1 }),
+    users.createIndex({ 'partner.looking': 1, seenAt: -1 }),
+    attempts.createIndex({ userId: 1, at: -1 }),
+    attempts.createIndex({ at: -1 }),
+  ]);
+  console.log('🍃 MongoDB ulandi');
+}
+
+export const closeDb = () => client?.close();
+
+// Admin panel sozlamalari: bitta hujjat
+export async function loadSettings() {
+  const doc = await client.db(process.env.MONGODB_DB || 'speaking_bot').collection('settings').findOne({ _id: 'app' });
+  if (!doc) return {};
+  const { _id, ...rest } = doc;
+  return rest;
+}
+export const saveSettings = (s) =>
+  client.db(process.env.MONGODB_DB || 'speaking_bot').collection('settings').updateOne({ _id: 'app' }, { $set: s }, { upsert: true });
+
+const today = () => new Date().toISOString().slice(0, 10);
+const yesterday = () => new Date(Date.now() - 864e5).toISOString().slice(0, 10);
+const norm = (u) => (u ? { ...u, id: u._id, words: u.words || {} } : null);
+
+export async function upsertUser(tg) {
+  const now = Date.now();
+  const res = await users.findOneAndUpdate(
+    { _id: String(tg.id) },
+    {
+      $set: {
+        firstName: tg.first_name || 'Foydalanuvchi',
+        lastName: tg.last_name || '',
+        username: tg.username || null,
+        ...(tg.photo_url ? { photo: tg.photo_url } : {}),
+        seenAt: now,
+      },
+      $setOnInsert: {
+        xp: 0, streak: 0, lastActive: null, words: {}, joinedAt: now,
+        goal: { exam: 'IELTS', target: '7.0' }, partner: null, blocked: false,
+      },
+    },
+    { upsert: true, returnDocument: 'after' },
+  );
+  return norm(res);
+}
+
+export const getUser = async (id) => norm(await users.findOne({ _id: String(id) }));
+
+export async function addXp(u, n) {
+  const t = today();
+  const set = {};
+  if (u.lastActive !== t) {
+    u.streak = u.lastActive === yesterday() ? (u.streak || 0) + 1 : 1;
+    u.lastActive = t;
+    set.streak = u.streak;
+    set.lastActive = t;
+  }
+  u.xp = (u.xp || 0) + n;
+  await users.updateOne({ _id: u.id }, { $inc: { xp: n }, ...(Object.keys(set).length ? { $set: set } : {}) });
+}
+
+export const setFields = (u, fields) => {
+  Object.assign(u, fields);
+  return users.updateOne({ _id: u.id }, { $set: fields });
+};
+
+export async function setWord(u, wordId, status) {
+  u.words[wordId] = status;
+  await users.updateOne({ _id: u.id }, { $set: { [`words.${wordId}`]: status } });
+}
+
+export const setBlocked = (id, blocked = true) => users.updateOne({ _id: String(id) }, { $set: { blocked } });
+
+export const addAttempt = (u, attempt) => attempts.insertOne({ userId: u.id, at: new Date(), ...attempt });
+
+export async function userStats(u) {
+  const [agg] = await attempts.aggregate([
+    { $match: { userId: u.id } },
+    {
+      $group: {
+        _id: null,
+        attempts: { $sum: 1 },
+        exams: { $sum: { $cond: [{ $eq: ['$kind', 'exam'] }, 1, 0] } },
+        avg: { $avg: '$band' },
+      },
+    },
+  ]).toArray();
+  const history = await attempts.find({ userId: u.id, band: { $type: 'number' } }, { projection: { _id: 0, band: 1, at: 1, kind: 1 } })
+    .sort({ at: -1 }).limit(10).toArray();
+  return {
+    attempts: agg?.attempts || 0,
+    exams: agg?.exams || 0,
+    avgBand: agg?.avg != null ? Math.round(agg.avg * 2) / 2 : null,
+    history: history.reverse().map((h) => ({ ...h, at: h.at.getTime() })),
+    wordsKnown: Object.values(u.words || {}).filter((s) => s === 'known').length,
+  };
+}
+
+export async function rankOf(u) {
+  if (!u.xp) return null;
+  return (await users.countDocuments({ xp: { $gt: u.xp }, blocked: { $ne: true } })) + 1;
+}
+
+export async function leaderboard(limit = 50) {
+  const list = await users.find({ xp: { $gt: 0 }, blocked: { $ne: true } }, { projection: { firstName: 1, photo: 1, xp: 1, streak: 1 } })
+    .sort({ xp: -1 }).limit(limit).toArray();
+  return list.map(norm);
+}
+
+export async function partnersLooking(excludeId, sinceMs) {
+  const list = await users.find({ _id: { $ne: excludeId }, 'partner.looking': true, seenAt: { $gt: Date.now() - sinceMs }, blocked: { $ne: true } })
+    .sort({ seenAt: -1 }).limit(50).toArray();
+  return list.map(norm);
+}
+
+export async function globalStats() {
+  const startOfDay = new Date(today());
+  const [usersCount, activeToday, attemptsCount, attemptsToday] = await Promise.all([
+    users.estimatedDocumentCount(),
+    users.countDocuments({ lastActive: today() }),
+    attempts.estimatedDocumentCount(),
+    attempts.countDocuments({ at: { $gte: startOfDay } }),
+  ]);
+  return { users: usersCount, activeToday, attempts: attemptsCount, attemptsToday };
+}
+
+// Broadcast uchun: bloklanmagan barcha foydalanuvchi ID'lari (kursor)
+export const activeUserIds = () => users.find({ blocked: { $ne: true } }, { projection: { _id: 1 } });
