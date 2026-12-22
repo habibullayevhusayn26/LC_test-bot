@@ -110,13 +110,35 @@ loadVoices(); window.speechSynthesis?.addEventListener?.('voiceschanged', loadVo
 const isMobileClient = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || ['android', 'ios'].includes(String(tg?.platform || '').toLowerCase());
 const mobileTts = new Audio();
 mobileTts.preload = 'auto';
+
+function playServerTts(text, rate = 0.95) {
+  mobileTts.pause();
+  mobileTts.currentTime = 0;
+  mobileTts.src = `/tts?text=${encodeURIComponent(String(text || '').slice(0, 500))}&rate=${encodeURIComponent(rate)}`;
+  const playPromise = mobileTts.play();
+  if (playPromise) playPromise.catch(() => toast("Ovozni eshitish uchun ekranga qayta bosing"));
+}
+
 function speak(text, rate = 0.95) {
   if (isMobileClient) {
-    speechSynthesis?.cancel();
-    mobileTts.pause();
-    mobileTts.currentTime = 0;
-    mobileTts.src = `/tts?text=${encodeURIComponent(String(text || '').slice(0, 500))}&rate=${encodeURIComponent(rate)}`;
-    mobileTts.play().catch(() => toast("Ovozni eshitish uchun ekranga qayta bosing"));
+    if (window.speechSynthesis && window.SpeechSynthesisUtterance) {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(String(text || '').slice(0, 500));
+      u.lang = 'en-GB';
+      u.rate = rate;
+      const v = voices.find((x) => /en[-_]GB/i.test(x.lang)) || voices.find((x) => /^en/i.test(x.lang));
+      if (v) u.voice = v;
+      let started = false;
+      u.onstart = () => { started = true; };
+      u.onerror = () => playServerTts(text, rate);
+      window.speechSynthesis.speak(u);
+      setTimeout(() => {
+        if (!started && window.speechSynthesis?.speaking) return;
+        if (!started) playServerTts(text, rate);
+      }, 1800);
+      return;
+    }
+    playServerTts(text, rate);
     return;
   }
   if (!window.speechSynthesis) { toast("Bu qurilmada ovozli o'qish mavjud emas"); return; }
