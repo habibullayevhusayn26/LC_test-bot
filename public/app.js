@@ -83,11 +83,27 @@ async function api(path, { method = 'GET', body, raw, headers = {} } = {}) {
   const h = { ...headers };
   if (tg?.initData) h['X-Telegram-Init-Data'] = tg.initData; else h['X-Dev-User'] = devUser();
   if (body !== undefined && !raw) h['Content-Type'] = 'application/json';
-  const res = await fetch('/api' + path, { method, headers: h, body: raw ? body : body !== undefined ? JSON.stringify(body) : undefined });
-  let data = null;
-  try { data = await res.json(); } catch {}
-  if (!res.ok) throw new Error(data?.error || `Xato (${res.status})`);
-  return data;
+  let lastError;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      const res = await fetch('/api' + path, { method, headers: h, body: raw ? body : body !== undefined ? JSON.stringify(body) : undefined });
+      let data = null;
+      try { data = await res.json(); } catch {}
+      if (!res.ok) {
+        if ([502, 503, 504].includes(res.status) && attempt < 3) { await new Promise((r) => setTimeout(r, (attempt + 1) * 1200)); continue; }
+        throw new Error(data?.error || `Xato (${res.status})`);
+      }
+      return data;
+    } catch (e) {
+      lastError = e;
+      if (attempt < 3 && (/fetch|network|Failed/i.test(String(e?.message)) || /502|503|504/.test(String(e?.message)))) {
+        await new Promise((r) => setTimeout(r, (attempt + 1) * 1200));
+        continue;
+      }
+      throw e;
+    }
+  }
+  throw lastError;
 }
 
 /* ---------------- UI helpers ---------------- */
@@ -1341,11 +1357,13 @@ async function boot() {
     Object.assign(S, { me: d.me, content: d.content, center: d.center, aiEnabled: d.aiEnabled, botUsername: d.botUsername, daily: d.daily });
   } catch (e) {
     loading(false);
+    $('#appBoot')?.remove();
     $('#screen').innerHTML = `<div class="card center" style="margin-top:30vh"><h2>😔 Ochib bo‘lmadi</h2><p class="muted">${esc(e.message)}</p><p class="muted small">Ilovani Telegram bot orqali oching.</p></div>`;
     $('#tabbar').style.display = 'none';
     return;
   }
   loading(false);
+  $('#appBoot')?.remove();
 
   const url = new URLSearchParams(location.search);
   const sp = tg?.initDataUnsafe?.start_param || '';

@@ -50,6 +50,16 @@ const server = httpServer.listen(PORT, async () => {
   console.log(`🌐 Server: http://localhost:${PORT}`);
   console.log(`🔗 Mini app URL: ${WEBAPP_URL || '(sozlanmagan!)'}`);
 
+  // Render bepul rejada 15 daqiqalik uyqudan oldin ichki trafik yuboramiz.
+  // Bu 10 daqiqada bir so'rov bo'lib, ishga tushgach dastur uyg'oq qolishini yordam beradi.
+  if (PUBLIC_URL) {
+    const keepAlive = async () => {
+      try { await fetch(`${PUBLIC_URL}/health`, { headers: { 'User-Agent': 'render-keepalive' } }); }
+      catch (e) { console.warn('Keep-alive xatosi:', e.message); }
+    };
+    setInterval(keepAlive, 10 * 60_000).unref();
+  }
+
   if (USE_WEBHOOK) {
     if (!PUBLIC_URL.startsWith('https://')) {
       console.error('❌ Webhook uchun https:// manzil kerak (WEBAPP_URL yoki RENDER_EXTERNAL_URL).');
