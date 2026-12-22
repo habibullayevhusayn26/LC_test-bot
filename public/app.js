@@ -47,6 +47,7 @@ const P = {
   next: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
   door: '<path d="M9 21V3h10v18"/><path d="M3 21h18"/><path d="M13 12h.01"/>',
   pen: '<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.66 6.34l1.41-1.41"/>',
 };
 const icon = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${P[n] || ''}</svg>`;
 $$('[data-icon]').forEach((el) => (el.innerHTML = icon(el.dataset.icon)));
@@ -1140,7 +1141,11 @@ Views.home = (el) => {
   const dailyDone = 0;
   const hist = me.history || [];
   el.innerHTML = `
-    <div class="hello">${avatar(me.firstName, me.photo)}<div><p class="muted mb0" style="margin:0">${esc(S.center)}</p><h1>Salom, ${esc(me.firstName)}! 👋</h1></div></div>
+    <div class="home-top">
+      <div class="brand-pill"><b>${esc(S.center || 'FULL IELTS')}</b><span>${esc(me.goal?.target || '8.0')}+</span></div>
+      <button class="theme-pill" aria-label="Mavzu">${icon('sun')}</button>
+      <button class="profile-pill" data-profile><span>${esc(me.firstName)}</span>${avatar(me.firstName, me.photo)}</button>
+    </div>
     <div class="stats">
       <div class="stat">${icon('flame')}<b>${me.streak || 0}</b><span>kunlik streak</span></div>
       <div class="stat">${icon('star')}<b>${me.xp || 0}</b><span>XP</span></div>
@@ -1165,6 +1170,7 @@ Views.home = (el) => {
       ${rowItem('trophy', 'Reyting', me.rank ? `Siz ${me.rank}-o‘rindasiz` : 'XP to‘plang va reytingga kiring', 'data-tab="rating"')}
     </div>`;
   void dailyDone;
+  $('[data-profile]', el).onclick = () => setTab('profile');
   $('#daily', el).onclick = () => { S.tab = 'speaking'; S.stacks.speaking = [{ view: 'speaking', params: {} }, { view: 'practice', params: { queue: S.daily, title: 'Kunlik savollar' } }]; render(); };
   $('#edit', el).onclick = () => setTab('profile');
   $$('[data-go]', el).forEach((b) => (b.onclick = () => { S.tab = 'speaking'; S.stacks.speaking = [{ view: 'speaking', params: {} }, { view: b.dataset.go, params: {} }]; render(); }));
@@ -1295,6 +1301,14 @@ async function boot() {
   const sp = tg?.initDataUnsafe?.start_param || '';
   const roomCode = (url.get('room') || (sp.startsWith('room_') ? sp.slice(5) : '')).toUpperCase();
   const tab = url.get('tab');
+
+  if (!S.me.displayName) {
+    const name = window.prompt("Mini appda qanday ism bilan ko'rinasiz?", S.me.firstName || '');
+    if (name?.trim()) {
+      try { S.me = await api('/me', { method: 'PUT', body: { displayName: name.trim() } }); }
+      catch (e) { toast(e.message); }
+    }
+  }
 
   if (roomCode) {
     S.tab = 'speaking';

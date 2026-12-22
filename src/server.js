@@ -104,7 +104,7 @@ export function createServer(app, bot, { botUsername, webappUrl, httpServer } = 
     aiQuota(req.user) ? next() : res.status(429).json({ error: `Bugungi AI limiti tugadi (${settings().aiDailyLimit} ta). Ertaga qayta urinib ko'ring.` });
 
   const me = async (u) => ({
-    id: u.id, firstName: u.firstName, username: u.username, photo: u.photo, xp: u.xp, isAdmin: isAdmin(u.id),
+    id: u.id, firstName: u.displayName || u.firstName, displayName: u.displayName || '', username: u.username, photo: u.photo, xp: u.xp, isAdmin: isAdmin(u.id),
     streak: u.lastActive === new Date().toISOString().slice(0, 10) || u.lastActive === new Date(Date.now() - 864e5).toISOString().slice(0, 10) ? u.streak : 0,
     goal: u.goal, words: u.words, partner: u.partner,
     ...(await db.userStats(u)),
@@ -160,12 +160,16 @@ export function createServer(app, bot, { botUsername, webappUrl, httpServer } = 
   }));
 
   api.put('/me', h(async (req, res) => {
-    const { goal } = req.body || {};
-    if (goal) {
-      await db.setFields(req.user, {
-        goal: { exam: goal.exam === 'CEFR' ? 'CEFR' : 'IELTS', target: String(goal.target || '').slice(0, 5) || req.user.goal?.target || '7.0' },
-      });
+    const { goal, displayName } = req.body || {};
+    const fields = {};
+    if (typeof displayName === 'string') {
+      const cleanName = displayName.trim().slice(0, 40);
+      if (cleanName) fields.displayName = cleanName;
     }
+    if (goal) {
+      fields.goal = { exam: goal.exam === 'CEFR' ? 'CEFR' : 'IELTS', target: String(goal.target || '').slice(0, 5) || req.user.goal?.target || '7.0' };
+    }
+    if (Object.keys(fields).length) await db.setFields(req.user, fields);
     res.json(await me(req.user));
   }));
 
