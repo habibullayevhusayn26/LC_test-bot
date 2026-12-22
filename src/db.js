@@ -6,8 +6,16 @@ let users; // { _id: telegramId(string), firstName, username, photo, xp, streak,
 let attempts; // { userId, at: Date, kind: 'practice'|'exam', questionId?, exam?, band }
 
 export async function connectDb() {
-  const uri = process.env.MONGODB_URI;
-  if (!uri) throw new Error('MONGODB_URI topilmadi (.env ga MongoDB Atlas ulanish satrini yozing)');
+  // Ko'p uchraydigan xatolarni tozalash: bo'sh joy, qo'shtirnoq, "MONGODB_URI=" prefiksi
+  const uri = String(process.env.MONGODB_URI || '')
+    .trim()
+    .replace(/^MONGODB_URI\s*=\s*/i, '')
+    .replace(/^["']|["']$/g, '')
+    .trim();
+  if (!uri) throw new Error('MONGODB_URI topilmadi (Render → Environment ga MongoDB ulanish satrini yozing)');
+  if (!/^mongodb(\+srv)?:\/\//.test(uri)) {
+    throw new Error(`MONGODB_URI noto'g'ri: "mongodb+srv://" bilan boshlanishi kerak, hozir "${uri.slice(0, 10)}..." bilan boshlanyapti`);
+  }
   client = new MongoClient(uri, { maxPoolSize: 10, serverSelectionTimeoutMS: 15000 });
   await client.connect();
   const db = client.db(process.env.MONGODB_DB || 'speaking_bot');
