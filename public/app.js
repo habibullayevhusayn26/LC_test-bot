@@ -374,7 +374,14 @@ Views.practice = (el, params) => {
       const base = S.content.formats[filter.exam].find((f) => f.part === filter.part) || {};
       q = { id: null, exam: filter.exam, part: filter.part, level: q.level, text: r.question, cue: r.cue, time: base.time || 60, prep: base.prep || 0 };
       seen.push(q.text); resetAnswer(); drawQ();
-      if (r.source !== 'ai') toast('AI ulanmagan — bazadan savol berildi');
+      if (r.source !== 'ai') {
+        const why = {
+          off: 'AI sozlanmagan',
+          limit: 'AI limiti vaqtincha tugagan',
+          error: 'AI javob bermadi',
+        }[r.reason] || 'AI javob bermadi';
+        toast(`${why} — bazadan savol berildi${S.me?.isAdmin && r.reason !== 'limit' ? ' (Admin panel → AI ni tekshirish)' : ''}`, 4000);
+      }
     }, 'AI savol tayyorlamoqda…');
   }
   $$('#parts .chip', el).forEach((c) => c.addEventListener('click', () => {
@@ -1107,6 +1114,9 @@ Views.admin = (el) => {
         <div class="label" style="margin-bottom:6px">Bitta o‘quvchiga kunlik AI so‘rovlar limiti</div>
         <input class="input" id="lim" type="number" min="0" max="1000" value="${s.aiDailyLimit}">
         <p class="muted small mb0" style="margin:10px 0 0">Kalitlar xavfsizlik uchun faqat serverdagi .env / Render Environment’da saqlanadi.</p>
+        <button class="btn ghost orange sm mt" id="testAi">${icon('sparkles')}AI ni tekshirish</button>
+        <div id="testOut"></div>
+        ${d.aiStatus?.lastError ? `<div class="notice mt" style="margin-bottom:0;word-break:break-word"><b>Oxirgi AI xatosi</b> (${new Date(d.aiStatus.lastErrorAt).toLocaleString()}):<br>${esc(d.aiStatus.lastError)}</div>` : ''}
       </div>
       <div class="card">
         <h3>👮 Qo‘shimcha adminlar</h3>
@@ -1121,6 +1131,13 @@ Views.admin = (el) => {
     const segDraw = () => $$('#prov button', box).forEach((b) => b.classList.toggle('on', b.dataset.p === prov));
     $$('#prov button', box).forEach((b) => (b.onclick = () => { prov = b.dataset.p; segDraw(); }));
     segDraw();
+    $('#testAi', box).onclick = () => withLoad(async () => {
+      const r = await api('/admin/test-ai', { method: 'POST' });
+      $('#testOut', box).innerHTML = r.ok
+        ? `<div class="notice mt" style="margin-bottom:0;background:rgba(34,197,94,.1);border-color:rgba(34,197,94,.4);color:#86efac">✅ AI ishlayapti (${esc(r.model)})</div>`
+        : `<div class="notice mt" style="margin-bottom:0;word-break:break-word">❌ ${esc(r.error)}</div>`;
+      r.ok ? notifyH() : notifyH('error');
+    }, 'AI tekshirilmoqda…');
     $('#saveS', box).onclick = () => withLoad(async () => {
       const body = { centerName: $('#cn', box).value, aiProvider: prov, geminiModel: $('#gm', box).value, claudeModel: $('#cm', box).value, aiDailyLimit: $('#lim', box).value };
       if (d.isOwner) body.admins = $('#adms', box).value;

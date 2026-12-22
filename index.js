@@ -15,6 +15,7 @@ if (!process.env.BOT_TOKEN) {
 
 await connectDb();
 await initSettings();
+(await import('./src/ai.js')).logAiStatus();
 
 const bot = createBot();
 try {

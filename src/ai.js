@@ -9,9 +9,32 @@ import { pick } from './questions.js';
 import { settings } from './settings.js';
 
 // Kalitlar .env da, provayder va model esa admin paneldan (settings) olinadi
-export const hasKey = { gemini: !!process.env.GEMINI_API_KEY, anthropic: !!process.env.ANTHROPIC_API_KEY };
-const geminiClient = hasKey.gemini ? new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY }) : null;
-const claudeClient = hasKey.anthropic ? new Anthropic() : null;
+// Render'ga ko'chirishda tushib qoladigan bo'sh joy / qo'shtirnoqlarni tozalash
+const cleanKey = (v) => String(v || '').trim().replace(/^[A-Z_]+\s*=\s*/, '').replace(/^["']|["']$/g, '').trim();
+const GEMINI_KEY = cleanKey(process.env.GEMINI_API_KEY);
+const CLAUDE_KEY = cleanKey(process.env.ANTHROPIC_API_KEY);
+
+export const hasKey = { gemini: !!GEMINI_KEY, anthropic: !!CLAUDE_KEY };
+const geminiClient = hasKey.gemini ? new GoogleGenAI({ apiKey: GEMINI_KEY }) : null;
+const claudeClient = hasKey.anthropic ? new Anthropic({ apiKey: CLAUDE_KEY }) : null;
+
+// Diagnostika: admin panelda ko'rsatiladi
+export const aiStatus = { lastError: null, lastErrorAt: null, lastOkAt: null };
+
+export function logAiStatus() {
+  const s = settings();
+  const key = s.aiProvider === 'gemini' ? hasKey.gemini : s.aiProvider === 'anthropic' ? hasKey.anthropic : false;
+  if (s.aiProvider === 'off') console.log('🤖 AI: admin panelda o\'chirilgan');
+  else if (!key) console.warn(`⚠️  AI: provayder "${s.aiProvider}", lekin uning kaliti Environment'da yo'q — oddiy baholash ishlaydi`);
+  else console.log(`🤖 AI: ${s.aiProvider} (${s.aiProvider === 'gemini' ? s.geminiModel : s.claudeModel})`);
+}
+
+// Sababni aniqlash: off (kalit/provayder yo'q) | limit | error
+export function aiReason() {
+  if (!aiEnabled()) return 'off';
+  if (Date.now() <= pausedUntil) return 'limit';
+  return null;
+}
 
 function active() {
   const s = settings();
@@ -25,6 +48,8 @@ export const aiEnabled = () => !!active().model;
 let pausedUntil = 0;
 const isRateLimit = (e) => (e instanceof ApiError && e.status === 429) || e?.status === 429;
 function handleError(where, e) {
+  aiStatus.lastError = `${where}: ${e?.status ? `[${e.status}] ` : ''}${String(e?.message || e).slice(0, 500)}`;
+  aiStatus.lastErrorAt = Date.now();
   if (isRateLimit(e)) {
     pausedUntil = Date.now() + 60_000;
     console.warn(`⏳ ${where}: AI limiti tugadi (429), 1 daqiqa oddiy rejim.`);
@@ -58,6 +83,7 @@ async function askJson({ system, user, schema, effort = 'medium', maxTokens = 80
         maxOutputTokens: maxTokens,
       },
     });
+    aiStatus.lastOkAt = Date.now();
     return JSON.parse(res.text || '');
   }
   const res = await claude.beta.messages.create({
@@ -70,7 +96,29 @@ async function askJson({ system, user, schema, effort = 'medium', maxTokens = 80
     messages: [{ role: 'user', content: user }],
   });
   if (res.stop_reason === 'refusal') throw new Error('refusal');
+  aiStatus.lastOkAt = Date.now();
   return JSON.parse(res.content.filter((b) => b.type === 'text').map((b) => b.text).join(''));
+}
+
+// Admin paneldagi "AI ni tekshirish" tugmasi uchun
+export async function testAi() {
+  const s = settings();
+  if (s.aiProvider === 'off') return { ok: false, error: 'AI admin panelda o\'chirilgan (provayder: O\'chiq).' };
+  if (!aiEnabled()) return { ok: false, error: `"${s.aiProvider}" uchun kalit serverda topilmadi. Render → Environment'ga ${s.aiProvider === 'gemini' ? 'GEMINI_API_KEY' : 'ANTHROPIC_API_KEY'} ni qo'shing va qayta deploy qiling.` };
+  try {
+    const out = await askJson({
+      system: 'Reply with JSON only.',
+      user: 'Return {"question": "ok", "cue": []}',
+      schema: { type: 'object', required: ['question', 'cue'], properties: { question: { type: 'string' }, cue: { type: 'array', items: { type: 'string' } } } },
+      effort: 'low',
+      maxTokens: 500,
+    });
+    pausedUntil = 0;
+    return { ok: true, model: active().model, reply: out?.question };
+  } catch (e) {
+    handleError('Test', e);
+    return { ok: false, model: active().model, error: aiStatus.lastError };
+  }
 }
 
 async function askChat({ system, messages }) {
@@ -207,9 +255,9 @@ const QUESTION_SCHEMA = {
 };
 
 export async function generateQuestion({ exam = 'IELTS', part = '1', level = 'B1', avoid = [] }) {
-  const fallback = () => {
+  const fallback = (reason) => {
     const q = pick({ exam, part })[0] || pick({})[0];
-    return { question: q.text, cue: q.cue || [], source: 'bank' };
+    return { question: q.text, cue: q.cue || [], source: 'bank', reason: reason || aiReason() || 'error' };
   };
   if (!available()) return fallback();
   try {
@@ -222,11 +270,11 @@ Do not repeat any of these: ${avoid.slice(-10).join(' | ') || 'none'}`,
       effort: 'low',
       maxTokens: 2000,
     });
-    if (!out?.question) return fallback();
+    if (!out?.question) return fallback('error');
     return { question: String(out.question), cue: strArr(out.cue, 6), source: 'ai' };
   } catch (e) {
-    handleError('AI savol', e);
-    return fallback();
+    const kind = handleError('AI savol', e);
+    return fallback(kind);
   }
 }
 

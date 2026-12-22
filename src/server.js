@@ -227,6 +227,7 @@ export function createServer(app, bot, { botUsername, webappUrl } = {}) {
     settings: settings(),
     keys: ai.hasKey,
     aiActive: ai.aiEnabled(),
+    aiStatus: ai.aiStatus,
     isOwner: isOwner(u.id),
     stats: { ...(await db.globalStats()), rooms: roomsMod.roomCount() },
   });
@@ -239,6 +240,8 @@ export function createServer(app, bot, { botUsername, webappUrl } = {}) {
     await updateSettings(patch);
     res.json(await adminView(req.user));
   }));
+
+  api.post('/admin/test-ai', adminOnly, h(async (req, res) => res.json(await ai.testAi())));
 
   app.use('/api', api);
   app.get('/health', (req, res) => res.json({ ok: true, rooms: roomsMod.roomCount(), uptime: Math.round(process.uptime()) }));
