@@ -28,6 +28,14 @@ export function createBot() {
       );
     }
 
+    if (payload?.startsWith('ref_')) {
+      const referrerId = payload.slice(4);
+      return ctx.reply(
+        `🎙 <b>FULL IELTS BOT</b>ga xush kelibsiz!\n\nMini appni ochsangiz, do‘st taklif hisobiga qo‘shilasiz.`,
+        { parse_mode: 'HTML', reply_markup: appKb(`/?tab=home&ref=${encodeURIComponent(referrerId)}`, '🚀 Mini appni ochish') },
+      );
+    }
+
     await ctx.reply(
       `Assalomu alaykum, <b>${escapeHtml(u.firstName)}</b>! 👋\n\n` +
         `<b>${escapeHtml(settings().centerName)}</b> Speaking botiga xush kelibsiz.\n\n` +

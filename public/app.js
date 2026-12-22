@@ -1351,6 +1351,33 @@ async function boot() {
   const sp = tg?.initDataUnsafe?.start_param || '';
   const roomCode = (url.get('room') || (sp.startsWith('room_') ? sp.slice(5) : '')).toUpperCase();
   const tab = url.get('tab');
+  const referrerId = url.get('ref') || (sp.startsWith('ref_') ? sp.slice(4) : '');
+  if (referrerId) {
+    try { await api('/referral/claim', { method: 'POST', body: { referrer: referrerId } }); } catch {}
+  }
+
+  if (S.me.subscription && !S.me.subscription.active) {
+    const shareUrl = S.botUsername
+      ? `https://t.me/${S.botUsername}?start=ref_${S.me.id}`
+      : location.origin + '/?ref=' + encodeURIComponent(S.me.id);
+    $('#tabbar').style.display = 'none';
+    $('#screen').innerHTML = `
+      <div class="card center" style="margin-top:18vh">
+        <h2>VIP tarif talab qilinadi</h2>
+        <p>3 kunlik tekin trial tugadi. VIP narxi: <b>20 000 so‘m</b>.</p>
+        <p>To‘lov uchun Telegram’da <b>@uzz_513</b> ga yozing.</p>
+        <a class="btn primary" href="https://t.me/uzz_513" target="_blank" rel="noopener">To‘lov uchun yozish</a>
+        <hr style="border-color:var(--line);margin:18px 0">
+        <p class="muted small">Yoki 4 do‘stni taklif qiling, do‘stlaringiz mini appni ochishi bilan sizga 30 kunlik VIP beriladi.</p>
+        <button class="btn ghost" id="inviteFriends">Do‘stlarni taklif qilish</button>
+      </div>`;
+    $('#inviteFriends').onclick = () => {
+      const text = `FULL IELTS BOTni sinab ko‘ring!`;
+      const share = `https://t.me/share/url?url=${encodeURIComponent(shareUrl)}&text=${encodeURIComponent(text)}`;
+      tg?.openTelegramLink ? tg.openTelegramLink(share) : window.open(share, '_blank');
+    };
+    return;
+  }
 
   if (!S.me.displayName) {
     const modal = $('#nameModal');

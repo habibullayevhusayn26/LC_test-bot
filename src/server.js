@@ -100,6 +100,19 @@ export function createServer(app, bot, { botUsername, webappUrl, httpServer } = 
   api.use(express.json({ limit: '200kb' }));
   api.use(auth);
 
+  api.use((req, res, next) => {
+    const publicPaths = ['/bootstrap', '/me', '/referral/claim'];
+    if (publicPaths.includes(req.path) || isAdmin(req.user.id)) return next();
+    const sub = db.subscriptionStatus(req.user);
+    if (sub.active) return next();
+    return res.status(402).json({
+      error: 'VIP tarif talab qilinadi',
+      code: 'SUBSCRIPTION_REQUIRED',
+      payment: { price: 20000, currency: 'UZS', contact: '@uzz_513' },
+      referralRequired: 4,
+    });
+  });
+
   const aiGuard = (req, res, next) =>
     aiQuota(req.user) ? next() : res.status(429).json({ error: `Bugungi AI limiti tugadi (${settings().aiDailyLimit} ta). Ertaga qayta urinib ko'ring.` });
 
@@ -107,9 +120,16 @@ export function createServer(app, bot, { botUsername, webappUrl, httpServer } = 
     id: u.id, firstName: u.displayName || u.firstName, displayName: u.displayName || '', username: u.username, photo: u.photo, xp: u.xp, isAdmin: isAdmin(u.id),
     streak: u.lastActive === new Date().toISOString().slice(0, 10) || u.lastActive === new Date(Date.now() - 864e5).toISOString().slice(0, 10) ? u.streak : 0,
     goal: u.goal, words: u.words, partner: u.partner,
+    subscription: db.subscriptionStatus(u),
     ...(await db.userStats(u)),
     rank: await db.rankOf(u),
   });
+
+  api.post('/referral/claim', h(async (req, res) => {
+    const referrerId = String(req.body?.referrer || '').trim();
+    const result = await db.claimReferral(referrerId, req.user.id);
+    res.json(result);
+  }));
 
   api.get('/bootstrap', h(async (req, res) => {
     res.json({

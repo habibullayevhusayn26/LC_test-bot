@@ -35,10 +35,10 @@ async function homeScreen(viewerId) {
     kb.text('🔑 Gemini kalitlari', 'adm:keys').text('🤖 AI sozlamalari', 'adm:ai').row()
       .text('🏫 Markaz nomi', 'adm:center').text('👮 Adminlar', 'adm:admins').row()
       .text('📊 Statistika', 'adm:stats').text('📢 Xabar yuborish', 'adm:bc').row()
-      .text('🔄 Yangilash', 'adm:home');
+      .text('⭐ VIP tarif', 'adm:vip').text('🔄 Yangilash', 'adm:home');
   } else {
     kb.text('🏫 Markaz nomi', 'adm:center').text('📊 Statistika', 'adm:stats').row()
-      .text('🔄 Yangilash', 'adm:home');
+      .text('⭐ VIP tarif', 'adm:vip').text('🔄 Yangilash', 'adm:home');
   }
   return { text, kb };
 }
@@ -104,6 +104,16 @@ async function statisticsScreen() {
   return { text, kb };
 }
 
+async function vipGrantScreen(userId, granted = false) {
+  const user = await db.getUser(userId);
+  const name = user?.displayName || user?.firstName || userId;
+  const kb = new InlineKeyboard().text('🔍 Boshqa ism', 'adm:vip').text('⬅️ Admin panel', 'adm:home');
+  return {
+    text: `${granted ? '✅ <b>VIP tarif 30 kunga berildi</b>' : '❌ <b>User topilmadi</b>'}\n\n👤 ${esc(name)}\n🆔 <code>${esc(userId)}</code>`,
+    kb,
+  };
+}
+
 function adminsScreen(viewerId, note = '') {
   const s = settings();
   const owner = isOwner(viewerId);
@@ -130,6 +140,7 @@ const PROMPTS = {
   center: '🏫 Markazning yangi nomini yuboring.',
   admin_add: "👮 Yangi adminning Telegram ID raqamini yuboring.\nID ni @userinfobot orqali bilish mumkin.",
   bc: "📢 Hammaga yuboriladigan xabarni yuboring (matn, rasm, video — istalgan turdagi).",
+  vip_search: "VIP tarif berish uchun foydalanuvchi botdagi ism yoki ism qismidan yuboring.",
 };
 
 /* ---------------- Yordamchilar ---------------- */
@@ -215,6 +226,14 @@ export function registerAdmin(bot, { appKb }) {
       case 'stats':
         await ctx.answerCallbackQuery();
         return show(ctx, await statisticsScreen());
+      case 'vip':
+        await ctx.answerCallbackQuery();
+        return ask(ctx, 'vip_search');
+      case 'vipgrant': {
+        const ok = await db.grantVip(arg, 30);
+        await ctx.answerCallbackQuery({ text: ok ? 'VIP 30 kunga berildi' : 'User topilmadi', show_alert: true });
+        return show(ctx, await vipGrantScreen(arg, ok), false);
+      }
       case 'keys':
         if (!isOwner(uid)) return ctx.answerCallbackQuery({ text: 'Faqat asosiy ega', show_alert: true });
         await ctx.answerCallbackQuery();
@@ -317,6 +336,14 @@ export function registerAdmin(bot, { appKb }) {
         if (!text) return ctx.reply('❌ Matn yuboring.');
         await updateSettings({ centerName: text });
         return show(ctx, await homeScreen(ctx.from.id), false);
+      case 'vip_search': {
+        const users = await db.findUsersByName(text);
+        if (!users.length) return ctx.reply("❌ Bunday ismli user topilmadi.");
+        const kb = new InlineKeyboard();
+        users.slice(0, 10).forEach((u) => kb.text(`⭐ ${u.displayName || u.firstName || u.id}`, `adm:vipgrant:${u.id}`).row());
+        kb.text('⬅️ Orqaga', 'adm:home');
+        return show(ctx, { text: `🔍 <b>${esc(text)}</b> uchun natijalar:\nVIP berish uchun userni tanlang.`, kb }, false);
+      }
       case 'admin_add': {
         if (!isOwner(ctx.from.id)) return;
         const ok = await addAdmin(text);

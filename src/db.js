@@ -46,6 +46,8 @@ const today = () => new Date().toISOString().slice(0, 10);
 const yesterday = () => new Date(Date.now() - 864e5).toISOString().slice(0, 10);
 const norm = (u) => (u ? { ...u, id: u._id, firstName: u.displayName || u.firstName, words: u.words || {} } : null);
 
+export { norm };
+
 export async function upsertUser(tg) {
   const now = Date.now();
   const res = await users.findOneAndUpdate(
@@ -61,6 +63,7 @@ export async function upsertUser(tg) {
       $setOnInsert: {
         xp: 0, streak: 0, lastActive: null, words: {}, joinedAt: now,
         goal: { exam: 'IELTS', target: '7.0' }, partner: null, blocked: false,
+        vipUntil: null, referrals: [],
       },
     },
     { upsert: true, returnDocument: 'after' },
@@ -69,6 +72,53 @@ export async function upsertUser(tg) {
 }
 
 export const getUser = async (id) => norm(await users.findOne({ _id: String(id) }));
+
+export async function findUsersByName(query, limit = 20) {
+  const term = String(query || '').trim().slice(0, 60);
+  if (!term) return [];
+  const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const list = await users.find({
+    $or: [
+      { firstName: { $regex: escaped, $options: 'i' } },
+      { displayName: { $regex: escaped, $options: 'i' } },
+      { lastName: { $regex: escaped, $options: 'i' } },
+    ],
+  }, { projection: { _id: 1, firstName: 1, displayName: 1, lastName: 1, username: 1, vipUntil: 1 } })
+    .limit(limit).toArray();
+  return list.map((u) => norm(u));
+}
+
+export async function grantVip(userId, days = 30) {
+  const user = await users.findOne({ _id: String(userId) }, { projection: { _id: 1, vipUntil: 1 } });
+  if (!user) return false;
+  const base = Math.max(Date.now(), Number(user.vipUntil || 0));
+  await users.updateOne({ _id: String(userId) }, { $set: { vipUntil: base + days * 24 * 3600_000 } });
+  return true;
+}
+
+export async function claimReferral(referrerId, referredId) {
+  const inviter = String(referrerId || '');
+  const referred = String(referredId || '');
+  if (!inviter || !referred || inviter === referred) return { ok: false };
+  const inviterUser = await users.findOne({ _id: inviter });
+  const referredUser = await users.findOne({ _id: referred });
+  if (!inviterUser || !referredUser) return { ok: false };
+  if (!referredUser.referredBy) await users.updateOne({ _id: referred }, { $set: { referredBy: inviter } });
+  await users.updateOne({ _id: inviter }, { $addToSet: { referrals: referred } });
+  const updated = await users.findOne({ _id: inviter });
+  const count = [...new Set(updated?.referrals || [])].length;
+  if (count >= 4) await grantVip(inviter, 30);
+  return { ok: true, referralCount: count, vip: count >= 4 };
+}
+
+export function subscriptionStatus(u, now = Date.now()) {
+  const vipUntil = Number(u?.vipUntil || 0);
+  if (vipUntil > now) return { active: true, kind: 'vip', until: vipUntil };
+  const joinedAt = Number(u?.joinedAt || now);
+  const trialUntil = joinedAt + 3 * 24 * 3600_000;
+  if (now < trialUntil) return { active: true, kind: 'trial', until: trialUntil };
+  return { active: false, kind: 'expired', until: trialUntil };
+}
 
 export async function addXp(u, n) {
   const t = today();
