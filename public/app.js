@@ -1308,11 +1308,24 @@ async function boot() {
   const tab = url.get('tab');
 
   if (!S.me.displayName) {
-    const name = window.prompt("Mini appda qanday ism bilan ko'rinasiz?", S.me.firstName || '');
-    if (name?.trim()) {
-      try { S.me = await api('/me', { method: 'PUT', body: { displayName: name.trim() } }); }
-      catch (e) { toast(e.message); }
-    }
+    const modal = $('#nameModal');
+    const input = $('#displayNameInput');
+    input.value = S.me.firstName || '';
+    modal.hidden = false;
+    input.focus();
+    await new Promise((resolve) => {
+      const close = () => { modal.hidden = true; resolve(); };
+      $('#displayNameLater').onclick = close;
+      $('#displayNameSave').onclick = async () => {
+        const name = input.value.trim();
+        if (!name) { input.focus(); toast('Ism kiriting'); return; }
+        try {
+          S.me = await api('/me', { method: 'PUT', body: { displayName: name } });
+          close();
+        } catch (e) { toast(e.message); }
+      };
+      input.onkeydown = (e) => { if (e.key === 'Enter') $('#displayNameSave').click(); };
+    });
   }
 
   if (roomCode) {

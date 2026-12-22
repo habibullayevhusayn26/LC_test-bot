@@ -24,6 +24,17 @@
 
   <div id="toast" class="toast"></div>
   <div id="loader" class="loader"><div class="spinner"></div><p>Yuklanmoqda…</p></div>
+  <div class="name-modal" id="nameModal" hidden>
+    <div class="name-modal-card">
+      <h2>Mini appga xush kelibsiz!</h2>
+      <p class="muted">Mini appda qanday ism bilan ko‘rinishingizni yozing.</p>
+      <input class="input" id="displayNameInput" maxlength="40" autocomplete="name" placeholder="Ismingiz">
+      <div class="name-modal-actions">
+        <button class="btn ghost" id="displayNameLater">Keyinroq</button>
+        <button class="btn primary" id="displayNameSave">Saqlash</button>
+      </div>
+    </div>
+  </div>
 
   <script src="/app.js"></script>
 </body>
