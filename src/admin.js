@@ -234,6 +234,9 @@ export function registerAdmin(bot, { appKb }) {
         await ctx.answerCallbackQuery({ text: ok ? 'VIP 30 kunga berildi' : 'User topilmadi', show_alert: true });
         return show(ctx, await vipGrantScreen(arg, ok), false);
       }
+      case 'center':
+        await ctx.answerCallbackQuery();
+        return ask(ctx, 'center');
       case 'keys':
         if (!isOwner(uid)) return ctx.answerCallbackQuery({ text: 'Faqat asosiy ega', show_alert: true });
         await ctx.answerCallbackQuery();
@@ -247,11 +250,9 @@ export function registerAdmin(bot, { appKb }) {
         await ctx.answerCallbackQuery();
         return show(ctx, adminsScreen(uid));
       case 'key_add':
-      case 'center':
       case 'admin_add':
       case 'bc':
         if (!isOwner(uid)) return ctx.answerCallbackQuery({ text: 'Faqat asosiy ega', show_alert: true });
-        if (action === 'admin_add' && !isOwner(uid)) return ctx.answerCallbackQuery({ text: 'Faqat asosiy ega', show_alert: true });
         await ctx.answerCallbackQuery();
         return ask(ctx, action);
       case 'set':
