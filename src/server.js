@@ -1,6 +1,7 @@
 // Mini app uchun HTTP API + statik fayllar
 import express from 'express';
 import path from 'node:path';
+import fs from 'node:fs';
 import { InputFile, InlineKeyboard } from 'grammy';
 import { verifyInitData } from './auth.js';
 import * as db from './db.js';
@@ -31,10 +32,23 @@ export function createServer(app, bot, { botUsername, webappUrl } = {}) {
   const WEBAPP_URL = webappUrl;
 
   app.disable('x-powered-by');
+
+  // Har bir deploy'da CSS/JS manziliga versiya qo'shamiz (?v=...), shunda Telegram eski keshni ishlatmaydi
+  const VERSION = (process.env.RENDER_GIT_COMMIT || String(Date.now())).slice(0, 12);
+  const indexHtml = fs.readFileSync(path.resolve('public/index.html'), 'utf8')
+    .replace(/(href|src)="\/(styles\.css|app\.js)"/g, `$1="/$2?v=${VERSION}"`);
+  const sendIndex = (req, res) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.type('html').send(indexHtml);
+  };
+  app.get(['/', '/index.html'], sendIndex);
+
   app.use(express.static(path.resolve('public'), {
-    index: 'index.html',
-    maxAge: '1h',
-    setHeaders: (res, p) => { if (p.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache'); },
+    index: false,
+    setHeaders: (res, p) => {
+      // Versiyali fayllar uzoq keshlanadi, versiyasizlari har safar tekshiriladi
+      res.setHeader('Cache-Control', /[?&]v=/.test(res.req.originalUrl) ? 'public, max-age=31536000, immutable' : 'no-cache');
+    },
   }));
 
   // --- Auth ---
