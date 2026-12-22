@@ -627,9 +627,7 @@ Views.rooms = (el) => {
 
 Views.room = (el, { code }) => {
   let room = null, offset = 0, poll = null, tickIv = null, streamController = null, lastMsgCount = -1, recorder = null, wasRecording = false;
-  let voiceSocket = null, localStream = null, voiceStarted = false, voiceMuted = false;
-  const voicePeers = new Map();
-  const iceCandidates = new Map();
+  let livekitRoom = null, voiceStarted = false, voiceMuted = false;
   const notesKey = `notes_${code}`;
   el.innerHTML = `
     ${header('Xona', 'Ulanmoqda…')}
@@ -681,101 +679,44 @@ Views.room = (el, { code }) => {
   $('#msg', el).onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#send', el).click(); } };
   $('#leave', el).onclick = async () => { await act('leave'); toast('Xonadan chiqdingiz'); back(); };
 
-  function sendVoice(message) {
-    if (voiceSocket?.readyState === WebSocket.OPEN) voiceSocket.send(JSON.stringify(message));
-  }
-
-  async function createVoicePeer(peerId, offer) {
-    if (voicePeers.has(peerId)) return voicePeers.get(peerId);
-    const config = await api('/voice/config').catch(() => ({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] }));
-    const pc = new RTCPeerConnection(config);
-    voicePeers.set(peerId, pc);
-    localStream?.getTracks().forEach((track) => pc.addTrack(track, localStream));
-    pc.onicecandidate = ({ candidate }) => {
-      if (candidate) sendVoice({ type: 'ice', to: peerId, candidate: candidate.toJSON() });
-    };
-    pc.ontrack = ({ streams }) => {
-      let audio = $(`#voice-${peerId}`, el);
-      if (!audio) {
-        audio = document.createElement('audio');
-        audio.id = `voice-${peerId}`;
-        audio.autoplay = true;
-        audio.controls = true;
-        $('#voiceAudios', el).appendChild(audio);
-      }
-      audio.srcObject = streams[0];
-    };
-    pc.onconnectionstatechange = () => {
-      if (['failed', 'closed', 'disconnected'].includes(pc.connectionState)) {
-        voicePeers.delete(peerId);
-        $(`#voice-${peerId}`, el)?.remove();
-      }
-    };
-    if (offer) {
-      await pc.setRemoteDescription(offer);
-      for (const candidate of iceCandidates.get(peerId) || []) await pc.addIceCandidate(candidate);
-      iceCandidates.delete(peerId);
-      const answer = await pc.createAnswer();
-      await pc.setLocalDescription(answer);
-      sendVoice({ type: 'answer', to: peerId, sdp: pc.localDescription });
-    }
-    return pc;
-  }
-
   async function startVoice() {
     if (voiceStarted) return;
     voiceStarted = true;
-    $('#voiceStatus', el).textContent = 'Mikrofon so‘ralmoqda…';
+    $('#voiceStatus', el).textContent = 'Ulanmoqda…';
     try {
-      localStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+      if (!window.LivekitClient) throw new Error('LiveKit kutubxonasi yuklanmadi');
+      const credentials = await api('/livekit/token', { method: 'POST', body: { room: code } });
+      const { Room, RoomEvent, Track } = window.LivekitClient;
+      livekitRoom = new Room({
+        adaptiveStream: true,
+        dynacast: true,
+        audioCaptureDefaults: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+      livekitRoom
+        .on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
+          if (track.kind !== Track.Kind.Audio) return;
+          const id = `voice-${participant.identity}`;
+          let audio = $(`#${id}`, el);
+          if (!audio) {
+            audio = document.createElement('audio');
+            audio.id = id;
+            audio.autoplay = true;
+            $('#voiceAudios', el).appendChild(audio);
+          }
+          track.attach(audio);
+        })
+        .on(RoomEvent.TrackUnsubscribed, (track, publication, participant) => {
+          track.detach();
+          $(`#voice-${participant.identity}`, el)?.remove();
+        })
+        .on(RoomEvent.Disconnected, () => {
+          $('#voiceStatus', el).textContent = 'Ulanmagan';
+          voiceStarted = false;
+        });
+      await livekitRoom.connect(credentials.url, credentials.token);
+      await livekitRoom.localParticipant.setMicrophoneEnabled(true);
       $('#voiceMute', el).disabled = false;
-      const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const params = new URLSearchParams({ room: code });
-      if (tg?.initData) params.set('initData', tg.initData);
-      else params.set('dev', devUser());
-      voiceSocket = new WebSocket(`${protocol}//${location.host}/voice?${params}`);
-      voiceSocket.onopen = () => { $('#voiceStatus', el).textContent = 'Ulanmoqda…'; };
-      voiceSocket.onclose = () => { $('#voiceStatus', el).textContent = 'Ulanmagan'; };
-      voiceSocket.onmessage = async ({ data }) => {
-        let message;
-        try { message = JSON.parse(data); } catch { return; }
-        if (message.type === 'voice-ready') {
-          voiceSocket.userId = message.selfId;
-          $('#voiceStatus', el).textContent = 'Jonli';
-          for (const peerId of message.peerIds) {
-            const pc = await createVoicePeer(peerId, null);
-            const offer = await pc.createOffer();
-            await pc.setLocalDescription(offer);
-            sendVoice({ type: 'offer', to: peerId, sdp: pc.localDescription });
-          }
-        } else if (message.type === 'offer') {
-          await createVoicePeer(message.from, message.sdp);
-        } else if (message.type === 'answer') {
-          const pc = voicePeers.get(message.from);
-          await pc?.setRemoteDescription(message.sdp);
-          for (const candidate of iceCandidates.get(message.from) || []) await pc?.addIceCandidate(candidate);
-          iceCandidates.delete(message.from);
-        } else if (message.type === 'ice') {
-          const pc = voicePeers.get(message.from);
-          if (pc?.remoteDescription) await pc.addIceCandidate(message.candidate);
-          else {
-            if (!iceCandidates.has(message.from)) iceCandidates.set(message.from, []);
-            iceCandidates.get(message.from).push(message.candidate);
-          }
-        } else if (message.type === 'peer-left') {
-          voicePeers.get(message.from)?.close();
-          voicePeers.delete(message.from);
-          $(`#voice-${message.from}`, el)?.remove();
-        } else if (message.type === 'peer-joined') {
-          if (message.from !== voiceSocket?.userId) {
-            const pc = await createVoicePeer(message.from, null);
-            const offer = await pc.createOffer();
-            await pc.setLocalDescription(offer);
-            sendVoice({ type: 'offer', to: message.from, sdp: pc.localDescription });
-          }
-        }
-      };
-      voiceSocket.onerror = () => toast('Ovozli ulanish xatosi');
+      $('#voiceStatus', el).textContent = 'Jonli';
     } catch (e) {
       voiceStarted = false;
       $('#voiceStatus', el).textContent = 'Ulanmagan';
@@ -786,7 +727,7 @@ Views.room = (el, { code }) => {
   $('#voiceJoin', el).onclick = startVoice;
   $('#voiceMute', el).onclick = () => {
     voiceMuted = !voiceMuted;
-    localStream?.getAudioTracks().forEach((track) => { track.enabled = !voiceMuted; });
+    livekitRoom?.localParticipant.setMicrophoneEnabled(!voiceMuted).catch(() => {});
     $('#voiceMute', el).textContent = voiceMuted ? 'Ovoz: o‘chiq' : 'Ovoz: yoqilgan';
   };
 
@@ -956,9 +897,7 @@ Views.room = (el, { code }) => {
   onLeave(() => {
     clearInterval(poll); clearInterval(tickIv);
     streamController?.abort();
-    voiceSocket?.close();
-    for (const pc of voicePeers.values()) pc.close();
-    localStream?.getTracks().forEach((track) => track.stop());
+    livekitRoom?.disconnect();
     if (recorder) recorder.then((mr) => mr?.state !== 'inactive' && mr?.stop());
   });
 };

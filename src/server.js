@@ -3,6 +3,7 @@ import express from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
 import { WebSocketServer, WebSocket } from 'ws';
+import { AccessToken } from 'livekit-server-sdk';
 import { InputFile, InlineKeyboard } from 'grammy';
 import { verifyInitData } from './auth.js';
 import * as db from './db.js';
@@ -51,6 +52,10 @@ export function createServer(app, bot, { botUsername, webappUrl, httpServer } = 
       res.setHeader('Cache-Control', /[?&]v=/.test(res.req.originalUrl) ? 'public, max-age=31536000, immutable' : 'no-cache');
     },
   }));
+  app.get('/vendor/livekit-client.umd.js', (req, res) => {
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.sendFile(path.resolve('node_modules/livekit-client/dist/livekit-client.umd.js'));
+  });
 
   // --- Auth ---
   const auth = h(async (req, res, next) => {
@@ -108,6 +113,26 @@ export function createServer(app, bot, { botUsername, webappUrl, httpServer } = 
       }
     }
     res.json({ iceServers: [...stun, ...turn] });
+  }));
+
+  api.post('/livekit/token', h(async (req, res) => {
+    const code = String(req.body?.room || '').trim().toUpperCase();
+    const room = roomsMod.getRoom(code);
+    if (!room || !room.members.some((m) => m.id === req.user.id)) {
+      return res.status(404).json({ error: 'Xona topilmadi yoki siz xona ishtirokchisi emassiz' });
+    }
+    const url = process.env.LIVEKIT_URL;
+    const apiKey = process.env.LIVEKIT_API_KEY;
+    const apiSecret = process.env.LIVEKIT_API_SECRET;
+    if (!url || !apiKey || !apiSecret) return res.status(500).json({ error: 'LiveKit sozlamalari serverda topilmadi' });
+
+    const token = new AccessToken(apiKey, apiSecret, {
+      identity: String(req.user.id),
+      name: req.user.firstName || `User ${req.user.id}`,
+      ttl: '6h',
+    });
+    token.addGrant({ roomJoin: true, room: code, canPublish: true, canSubscribe: true, canPublishData: true });
+    res.json({ url, token: await token.toJwt() });
   }));
 
   api.put('/me', h(async (req, res) => {
