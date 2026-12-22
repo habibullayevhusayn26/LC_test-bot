@@ -1201,6 +1201,7 @@ Views.home = (el) => {
 Views.roomHistory = (el) => {
   el.innerHTML = `${header('Xonalar', 'Oxirgi kirilgan va davom etayotgan xonalar')}
     <div class="card"><h3>Oxirgi kirilgan xonalar</h3><div id="recentRooms"></div></div>
+    <div class="card"><h3>Yopilgan xonalar</h3><div id="closedRooms">Yuklanmoqda…</div></div>
     ${S.me.isAdmin ? '<div class="card"><h3>Davom etayotgan xonalar</h3><div id="activeRooms">Yuklanmoqda…</div></div>' : ''}`;
 
   const recent = recentRooms();
@@ -1208,6 +1209,13 @@ Views.roomHistory = (el) => {
     ? recent.map((code) => `<button class="btn ghost sm mt" data-recent-room="${esc(code)}">${esc(code)}</button>`).join('')
     : '<p class="muted small mb0">Hali kirilgan xona yo‘q.</p>';
   $$('[data-recent-room]', el).forEach((b) => (b.onclick = () => go('room', { code: b.dataset.recentRoom })));
+
+  api('/rooms/history/closed').then(({ rooms }) => {
+    $('#closedRooms', el).innerHTML = rooms.length
+      ? rooms.map((r) => `<button class="btn ghost sm mt" data-closed-room="${esc(r.code)}"><b>${esc(r.name)}</b><br><span class="small muted">${esc(r.code)} · ${S.me.isAdmin ? `${r.members} kishi` : 'Yopilgan'}</span></button>`).join('')
+      : '<p class="muted small mb0">Yopilgan xona yo‘q.</p>';
+    $$('[data-closed-room]', el).forEach((b) => (b.onclick = () => go('room', { code: b.dataset.closedRoom })));
+  }).catch((e) => { $('#closedRooms', el).innerHTML = `<p class="muted small">${esc(e.message)}</p>`; });
 
   if (S.me.isAdmin) {
     api('/rooms/admin/active').then(({ rooms }) => {

@@ -6,7 +6,7 @@ const rooms = new Map();
 const listeners = new Map();
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const MEMBER_TTL = 30_000; // 30 soniya javob bermasa — xonadan chiqqan hisoblanadi
-const ROOM_TTL = 6 * 3600_000;
+const ROOM_TTL = 24 * 3600_000;
 
 function newCode() {
   let code;
@@ -33,6 +33,8 @@ export function createRoom(user, { name, type, exam }) {
     consent: {},
     recording: false,
     messages: [],
+    participantIds: [String(user.id)],
+    closedAt: null,
   };
   if (room.type === 'exam') room.question = pick({ exam: room.exam, part: '1' })[0];
   rooms.set(code, room);
@@ -51,6 +53,7 @@ function prune(room) {
   const now = Date.now();
   const before = room.members.length;
   room.members = room.members.filter((m) => now - m.seenAt < MEMBER_TTL);
+  room.messages = room.messages.filter((m) => !m.at || now - m.at < ROOM_TTL);
   if (room.members.length !== before) {
     const ids = new Set(room.members.map((m) => m.id));
     room.queue = room.queue.filter((id) => ids.has(id));
@@ -58,6 +61,7 @@ function prune(room) {
     if (room.speakerIdx >= room.queue.length) room.speakerIdx = 0;
     if (!ids.has(room.hostId) && room.members[0]) room.hostId = room.members[0].id;
     if (room.recording && !allConsented(room)) room.recording = false;
+    if (!room.members.length) room.closedAt ||= now;
   }
 }
 
@@ -77,6 +81,9 @@ export function joinRoom(code, user) {
     isNew = true;
   }
   m.seenAt = Date.now();
+  room.closedAt = null;
+  const participantId = String(user.id);
+  if (!room.participantIds.includes(participantId)) room.participantIds.push(participantId);
   if (isNew) notify(room);
   return room;
 }
@@ -234,13 +241,14 @@ setInterval(() => {
   const now = Date.now();
   for (const [code, room] of rooms) {
     prune(room);
-    if (!room.members.length && now - room.updatedAt > 10 * 60_000) rooms.delete(code);
-    else if (now - room.updatedAt > ROOM_TTL) rooms.delete(code);
+    const closedAge = now - (room.closedAt || room.updatedAt);
+    if (!room.members.length && closedAge > ROOM_TTL) rooms.delete(code);
+    else if (now - room.createdAt > ROOM_TTL) rooms.delete(code);
   }
 }, 60_000).unref();
 
 export const roomCount = () => rooms.size;
-export const activeRooms = () => [...rooms.values()].map((room) => ({
+const roomSummary = (room) => ({
   code: room.code,
   name: room.name,
   type: room.type,
@@ -248,4 +256,9 @@ export const activeRooms = () => [...rooms.values()].map((room) => ({
   members: room.members.length,
   updatedAt: room.updatedAt,
   createdAt: room.createdAt,
-}));
+  closedAt: room.closedAt,
+});
+export const activeRooms = () => [...rooms.values()].filter((room) => room.members.length > 0).map(roomSummary);
+export const closedRooms = (user) => [...rooms.values()]
+  .filter((room) => !room.members.length && (isAdmin(user.id) || room.participantIds.includes(String(user.id))))
+  .map(roomSummary);

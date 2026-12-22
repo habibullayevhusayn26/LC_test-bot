@@ -294,6 +294,9 @@ export function createServer(app, bot, { botUsername, webappUrl, httpServer } = 
     if (!isAdmin(req.user.id)) return res.status(403).json({ error: 'Faqat adminlar uchun' });
     res.json({ rooms: roomsMod.activeRooms() });
   }));
+  api.get('/rooms/history/closed', h(async (req, res) => {
+    res.json({ rooms: roomsMod.closedRooms(req.user) });
+  }));
 
   api.post('/rooms', (req, res) => {
     const room = roomsMod.createRoom(req.user, req.body || {});
