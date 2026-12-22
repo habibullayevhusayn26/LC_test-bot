@@ -114,7 +114,7 @@ export function geminiKeyReport() {
 // Bitta kalitni sinash (qo'shishdan oldin ham ishlatiladi)
 export async function testGeminiKey(key) {
   try {
-    const res = await clientFor(key).models.generateContent({ model: settings().geminiModel, contents: 'Reply with: OK', config: { maxOutputTokens: 20 } });
+    const res = await generateGemini(clientFor(key), { model: settings().geminiModel, contents: 'Reply with: OK', config: { maxOutputTokens: 20 } });
     markOk(key);
     return { ok: true, reply: (res.text || '').trim().slice(0, 20) };
   } catch (e) {
@@ -140,6 +140,28 @@ function provider() {
 }
 export const aiEnabled = () => !!provider().kind;
 export const hasClaudeKey = () => !!claudeClient;
+
+const GEMINI_MODEL_FALLBACKS = ['gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-flash-latest'];
+
+const isModelNotFound = (e) => (
+  e?.status === 404 ||
+  e?.code === 404 ||
+  /NOT_FOUND|is not found|not supported for generateContent/i.test(String(e?.message || e))
+);
+
+async function generateGemini(client, request) {
+  const candidates = [request.model, ...GEMINI_MODEL_FALLBACKS].filter((model, i, all) => model && all.indexOf(model) === i);
+  let lastError;
+  for (const model of candidates) {
+    try {
+      return await client.models.generateContent({ ...request, model });
+    } catch (e) {
+      lastError = e;
+      if (!isModelNotFound(e)) throw e;
+    }
+  }
+  throw lastError;
+}
 
 let claudePausedUntil = 0;
 const available = () => {
@@ -188,7 +210,7 @@ async function askJson({ system, user, schema, effort = 'medium', maxTokens = 80
   const { kind, model } = provider();
   if (kind === 'gemini') {
     const out = await withGemini(async (g) => {
-      const res = await g.models.generateContent({
+      const res = await generateGemini(g, {
         model,
         contents: user,
         config: {
@@ -245,7 +267,7 @@ async function askChat({ system, messages }) {
   const { kind, model } = provider();
   if (kind === 'gemini') {
     const text = await withGemini(async (g) => {
-      const res = await g.models.generateContent({
+      const res = await generateGemini(g, {
         model,
         contents: messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
         config: { systemInstruction: system, temperature: 0.8, maxOutputTokens: 2000 },

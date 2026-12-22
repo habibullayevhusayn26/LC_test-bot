@@ -5,7 +5,7 @@ import { loadSettings, saveSettings } from './db.js';
 export const DEFAULTS = {
   centerName: 'Full Course',
   aiProvider: 'gemini', // gemini | anthropic | off
-  geminiModel: 'gemini-flash-lite-latest',
+  geminiModel: 'gemini-2.5-flash-lite',
   claudeModel: 'claude-opus-5-5',
   aiDailyLimit: 20,
   admins: [], // qo'shimcha adminlar (asosiy ega — .env dagi ADMIN_IDS)
@@ -16,6 +16,10 @@ let current = { ...DEFAULTS };
 
 export async function initSettings() {
   current = { ...DEFAULTS, ...(await loadSettings()) };
+  if (['gemini-flash-lite-latest', 'gemini-flash-latest'].includes(current.geminiModel)) {
+    current = { ...current, geminiModel: DEFAULTS.geminiModel };
+    await saveSettings(current);
+  }
 }
 
 export const settings = () => current;

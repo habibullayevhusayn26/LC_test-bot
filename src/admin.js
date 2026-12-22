@@ -99,7 +99,7 @@ function adminsScreen(viewerId, note = '') {
 
 const PROMPTS = {
   key_add: "🔑 Gemini API kalit(lar)ini yuboring.\nBir nechta bo'lsa — har birini yangi qatorda.\n\nKalitni aistudio.google.com → Get API key dan olasiz.\nXavfsizlik uchun xabaringiz darhol o'chiriladi.",
-  geminiModel: '✏️ Yangi Gemini model nomini yuboring.\nMasalan: <code>gemini-flash-lite-latest</code> yoki <code>gemini-flash-latest</code>',
+  geminiModel: '✏️ Yangi Gemini model nomini yuboring.\nMasalan: <code>gemini-2.5-flash-lite</code> yoki <code>gemini-2.5-flash</code>',
   claudeModel: '✏️ Yangi Claude model nomini yuboring.\nMasalan: <code>claude-opus-5-5</code>',
   aiDailyLimit: "✏️ Bitta o'quvchiga kunlik AI so'rovlar sonini yuboring (0–1000).",
   center: '🏫 Markazning yangi nomini yuboring.',
