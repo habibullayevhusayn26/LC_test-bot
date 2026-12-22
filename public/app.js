@@ -216,7 +216,7 @@ function render() {
   el.style.animation = 'none'; void el.offsetWidth; el.style.animation = '';
   (Views[view] || Views.speaking)(el, params);
   $$('[data-back]', el).forEach((b) => b.addEventListener('click', back));
-  window.scrollTo(0, 0);
+  el.scrollTop = 0;
   if (tg?.BackButton) st.length > 1 ? tg.BackButton.show() : tg.BackButton.hide();
 }
 $$('#tabbar button').forEach((b) => b.addEventListener('click', () => {
@@ -599,7 +599,7 @@ Views.rooms = (el) => {
     </div>
     <div class="card">
       <h3>Kod bilan qo‘shilish</h3>
-      <div class="row-auto" style="grid-template-columns:1fr auto">
+      <div class="row-auto" style="grid-template-columns:minmax(0,1fr) auto">
         <div class="input-ic">${icon('key')}<input class="input" id="rc" maxlength="6" placeholder="Masalan: AB12CD"></div>
         <button class="btn ghost sm" id="join" style="width:auto;height:52px" disabled>Kirish</button>
       </div>
@@ -638,7 +638,7 @@ Views.room = (el, { code }) => {
     <div class="card">
       <h3>Chat</h3>
       <div class="chat" id="chat"></div>
-      <div class="composer" style="grid-template-columns:1fr auto">
+      <div class="composer" style="grid-template-columns:minmax(0,1fr) auto">
         <textarea class="textarea" id="msg" rows="1" placeholder="Xabar yozing..."></textarea>
         <button class="icon-btn primary" id="send">${icon('send')}</button>
       </div>
@@ -997,7 +997,7 @@ Views.words = (el) => {
         <div class="face"><span class="badge or">${esc(w.level)}</span><div class="w mt">${esc(w.word)}</div><p class="muted small">Tarjimani ko‘rish uchun bosing</p></div>
         <div class="face back"><div class="w" style="font-size:26px">${esc(w.uz)}</div><div class="ex">“${esc(w.example)}”</div></div>
       </div></div>
-      <div class="row-auto" style="grid-template-columns:auto 1fr 1fr">
+      <div class="row-auto" style="grid-template-columns:auto minmax(0,1fr) minmax(0,1fr)">
         <button class="icon-btn" id="say">${icon('volume')}</button>
         <button class="btn ghost sm" id="again">${icon('rotate')}Takrorlash</button>
         <button class="btn green sm" id="know">${icon('check')}Bilaman</button>
