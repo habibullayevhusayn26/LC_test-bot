@@ -16,8 +16,9 @@ const waiting = new Map();
 const PROVIDERS = { gemini: 'Gemini', anthropic: 'Claude', off: "O'chiq" };
 
 /* ---------------- Ekranlar ---------------- */
-async function homeScreen() {
+async function homeScreen(viewerId) {
   const s = settings();
+  const owner = isOwner(viewerId);
   const st = await db.globalStats();
   const keys = ai.geminiKeyReport();
   const cnt = (x) => keys.filter((k) => k.status === x).length;
@@ -29,10 +30,14 @@ async function homeScreen() {
     `🤖 AI: <b>${PROVIDERS[s.aiProvider]}</b>${s.aiProvider === 'off' ? '' : ` — ${ai.aiEnabled() ? (ai.aiReason() === 'limit' ? '⏳ limit' : '✅ yoqilgan') : "❌ kalit yo'q"}`}\n` +
     `🔑 Gemini kalitlari: <b>${keys.length}</b>${keys.length ? ` (✅ ${cnt('ok') + cnt('unknown')}  ⏳ ${cnt('limit')}  ❌ ${cnt('invalid')})` : ''}\n` +
     `📏 1 o'quvchiga kunlik AI limiti: ${s.aiDailyLimit}`;
-  const kb = new InlineKeyboard()
-    .text('🔑 Gemini kalitlari', 'adm:keys').text('🤖 AI sozlamalari', 'adm:ai').row()
-    .text('🏫 Markaz nomi', 'adm:center').text('👮 Adminlar', 'adm:admins').row()
-    .text('📢 Xabar yuborish', 'adm:bc').text('🔄 Yangilash', 'adm:home');
+  const kb = new InlineKeyboard();
+  if (owner) {
+    kb.text('🔑 Gemini kalitlari', 'adm:keys').text('🤖 AI sozlamalari', 'adm:ai').row()
+      .text('🏫 Markaz nomi', 'adm:center').text('👮 Adminlar', 'adm:admins').row()
+      .text('📢 Xabar yuborish', 'adm:bc').text('🔄 Yangilash', 'adm:home');
+  } else {
+    kb.text('🏫 Markaz nomi', 'adm:center').text('🔄 Yangilash', 'adm:home');
+  }
   return { text, kb };
 }
 
@@ -156,7 +161,7 @@ export function registerAdmin(bot, { appKb }) {
   bot.command('admin', async (ctx) => {
     if (!guard(ctx)) return;
     waiting.delete(ctx.from.id);
-    await show(ctx, await homeScreen(), false);
+    await show(ctx, await homeScreen(ctx.from.id), false);
   });
 
   bot.command('cancel', async (ctx, next) => {
@@ -168,10 +173,10 @@ export function registerAdmin(bot, { appKb }) {
   // Eski buyruqlar ham ishlaydi
   bot.command('stats', async (ctx) => {
     if (!guard(ctx)) return;
-    await show(ctx, await homeScreen(), false);
+    await show(ctx, await homeScreen(ctx.from.id), false);
   });
   bot.command('broadcast', async (ctx) => {
-    if (!guard(ctx)) return;
+    if (!guard(ctx) || !isOwner(ctx.from.id)) return;
     const reply = ctx.message.reply_to_message;
     if (!reply) return ask(ctx, 'bc');
     await ctx.reply('📤 Yuborish boshlandi...');
@@ -186,24 +191,29 @@ export function registerAdmin(bot, { appKb }) {
     switch (action) {
       case 'home':
         await ctx.answerCallbackQuery({ text: 'Yangilandi' });
-        return show(ctx, await homeScreen());
+        return show(ctx, await homeScreen(uid));
       case 'keys':
+        if (!isOwner(uid)) return ctx.answerCallbackQuery({ text: 'Faqat asosiy ega', show_alert: true });
         await ctx.answerCallbackQuery();
         return show(ctx, keysScreen());
       case 'ai':
+        if (!isOwner(uid)) return ctx.answerCallbackQuery({ text: 'Faqat asosiy ega', show_alert: true });
         await ctx.answerCallbackQuery();
         return show(ctx, aiScreen());
       case 'admins':
+        if (!isOwner(uid)) return ctx.answerCallbackQuery({ text: 'Faqat asosiy ega', show_alert: true });
         await ctx.answerCallbackQuery();
         return show(ctx, adminsScreen(uid));
       case 'key_add':
       case 'center':
       case 'admin_add':
       case 'bc':
+        if (!isOwner(uid)) return ctx.answerCallbackQuery({ text: 'Faqat asosiy ega', show_alert: true });
         if (action === 'admin_add' && !isOwner(uid)) return ctx.answerCallbackQuery({ text: 'Faqat asosiy ega', show_alert: true });
         await ctx.answerCallbackQuery();
         return ask(ctx, action);
       case 'set':
+        if (!isOwner(uid)) return ctx.answerCallbackQuery({ text: 'Faqat asosiy ega', show_alert: true });
         await ctx.answerCallbackQuery();
         return ask(ctx, arg);
       case 'cancel':
@@ -283,13 +293,14 @@ export function registerAdmin(bot, { appKb }) {
       case 'center':
         if (!text) return ctx.reply('❌ Matn yuboring.');
         await updateSettings({ centerName: text });
-        return show(ctx, await homeScreen(), false);
+        return show(ctx, await homeScreen(ctx.from.id), false);
       case 'admin_add': {
         if (!isOwner(ctx.from.id)) return;
         const ok = await addAdmin(text);
         return show(ctx, adminsScreen(ctx.from.id, ok ? `✅ Qo'shildi: <code>${esc(text)}</code>` : "❌ Noto'g'ri ID yoki allaqachon admin."), false);
       }
       case 'bc':
+        if (!isOwner(ctx.from.id)) return;
         await ctx.reply('📤 Yuborish boshlandi... Tugagach xabar beraman.');
         broadcast(bot, ctx.chat.id, ctx.message.message_id, appKb, ctx.chat.id).catch((e) => console.error('Broadcast xatosi:', e));
         return;
