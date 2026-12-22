@@ -129,9 +129,22 @@ const PARTS = [
   { exam: 'CEFR', part: '1.1', label: 'CEFR 1.1' }, { exam: 'CEFR', part: '1.2', label: 'CEFR 1.2' }, { exam: 'CEFR', part: '2', label: 'CEFR P2' }, { exam: 'CEFR', part: '3', label: 'CEFR P3' },
 ];
 const partLabel = (exam, part) => (exam === 'IELTS' ? `IELTS · PART ${part}` : `CEFR · ${part.includes('.') ? part : 'PART ' + part}`);
+const seenQuestionsKey = (exam, part) => `seenQuestions:${S.me?.id || tg?.initDataUnsafe?.user?.id || 'dev'}:${exam}:${part}`;
+const seenQuestions = (exam, part) => {
+  try { return new Set(JSON.parse(localStorage.getItem(seenQuestionsKey(exam, part)) || '[]')); } catch { return new Set(); }
+};
+const markQuestionSeen = (exam, part, id) => {
+  const seen = seenQuestions(exam, part);
+  seen.add(id);
+  localStorage.setItem(seenQuestionsKey(exam, part), JSON.stringify([...seen]));
+};
 function randomQ(exam, part, notId) {
-  const pool = S.content.questions.filter((q) => q.exam === exam && q.part === part && q.id !== notId);
-  return pool[Math.floor(Math.random() * pool.length)];
+  const seen = seenQuestions(exam, part);
+  const pool = S.content.questions.filter((q) => q.exam === exam && q.part === part && q.id !== notId && !seen.has(q.id));
+  if (!pool.length) return null;
+  const q = pool[Math.floor(Math.random() * pool.length)];
+  markQuestionSeen(exam, part, q.id);
+  return q;
 }
 const cueHtml = (cue) => (cue?.length ? `<ul class="cue">${cue.map((c) => {
   const cls = c.startsWith('FOR:') ? 'for' : c.startsWith('AGAINST:') ? 'against' : '';
@@ -344,6 +357,10 @@ Views.practice = (el, params) => {
   const queue = params.queue || null;
   let qi = params.qi || 0;
   let q = params.question || (queue ? qById(queue[qi]) : randomQ(goal.exam, goal.exam === 'IELTS' ? '1' : '1.1'));
+  if (!q) {
+    el.innerHTML = `${header(params.title || 'Speaking', 'Savollar')}<div class="card"><div class="empty">Bu bo‘lim uchun barcha savollarni ishlatib bo‘ldingiz. Yangi AI savol uchun “AI savol bersin” tugmasini ishlating.</div></div>`;
+    return;
+  }
   let filter = { exam: q.exam, part: q.part };
   let timerStop = null, timeLeft = q.time || 60, startedAt = null, lastAudio = null;
   const seen = [q.text];
@@ -436,7 +453,10 @@ Views.practice = (el, params) => {
       replace('practice', { ...params, qi: qi + 1, question: null });
       return;
     }
-    q = randomQ(filter.exam, filter.part, q.id) || q; seen.push(q.text);
+    const next = randomQ(filter.exam, filter.part, q.id);
+    if (!next) { toast('Bu bo‘lim uchun barcha savollar tugadi'); return; }
+    q = next;
+    seen.push(q.text);
     resetAnswer(); drawQ();
   }
   async function aiQuestion() {
@@ -1025,7 +1045,11 @@ Views.lesson = (el, { id }) => {
     <div class="card"><h3>🧩 Javob qolipi</h3>${l.template.map((t) => `<div class="phrase"><span>${esc(t)}</span><button class="say" data-say="${esc(t)}">${icon('volume')}</button></div>`).join('')}</div>
     <button class="btn primary" id="pr">${icon('mic')}Shu qism bo‘yicha mashq</button>`;
   $$('[data-say]', el).forEach((b) => (b.onclick = () => speak(b.dataset.say.replace(/\.\.\./g, ', '))));
-  $('#pr', el).onclick = () => go('practice', { question: randomQ(exam, part) });
+  $('#pr', el).onclick = () => {
+    const q = randomQ(exam, part);
+    if (!q) return toast('Bu bo‘lim uchun barcha savollar tugadi');
+    go('practice', { question: q });
+  };
 };
 
 /* ---------- Namuna javoblar ---------- */

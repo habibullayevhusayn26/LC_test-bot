@@ -425,7 +425,7 @@ export async function generateQuestion({ exam = 'IELTS', part = '1', level = 'B1
       system: 'You write realistic, fresh speaking exam questions for IELTS and the Uzbek national CEFR speaking exam. Topics should be everyday and culturally appropriate for students in Uzbekistan. Respond with JSON only.',
       user: `Write ONE new ${exam} speaking question for Part ${part}, difficulty ${level}.
 For IELTS Part 2 or CEFR Part 2 give 3-4 cue-card bullet points in "cue". For CEFR Part 3 give a debate statement as "question" and 3 "FOR: ..." and 3 "AGAINST: ..." points in "cue". Otherwise "cue" is an empty array.
-Do not repeat any of these: ${avoid.slice(-10).join(' | ') || 'none'}`,
+Do not repeat any of these: ${avoid.slice(0, 500).join(' | ') || 'none'}`,
       schema: QUESTION_SCHEMA,
       effort: 'low',
       maxTokens: 2000,

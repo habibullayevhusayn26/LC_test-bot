@@ -218,7 +218,30 @@ export function createServer(app, bot, { botUsername, webappUrl, httpServer } = 
 
   api.post('/question', aiGuard, h(async (req, res) => {
     const { exam, part, level, avoid } = req.body || {};
-    res.json(await ai.generateQuestion({ exam, part, level, avoid: Array.isArray(avoid) ? avoid.map(String) : [] }));
+    const cleanExam = exam === 'CEFR' ? 'CEFR' : 'IELTS';
+    const cleanPart = String(part || (cleanExam === 'IELTS' ? '1' : '1.1'));
+    const avoided = new Set([
+      ...(Array.isArray(avoid) ? avoid : []).map((text) => String(text || '').trim()).filter(Boolean),
+      ...(await db.usedQuestionTexts()),
+    ]);
+
+    let out;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      out = await ai.generateQuestion({ exam: cleanExam, part: cleanPart, level, avoid: [...avoided] });
+      const question = String(out?.question || '').trim();
+      if (question && await db.reserveQuestion({ userId: req.user.id, exam: cleanExam, part: cleanPart, text: question })) {
+        return res.json(out);
+      }
+      if (question) avoided.add(question);
+    }
+
+    const bank = QUESTIONS.filter((q) => q.exam === cleanExam && q.part === cleanPart);
+    for (const q of bank.sort(() => Math.random() - 0.5)) {
+      if (await db.reserveQuestion({ userId: req.user.id, exam: cleanExam, part: cleanPart, text: q.text })) {
+        return res.json({ question: q.text, cue: q.cue || [], source: 'bank' });
+      }
+    }
+    return res.status(409).json({ error: 'Bu bo‘lim uchun mavjud yangi savollar tugadi.' });
   }));
 
   api.post('/chat', aiGuard, h(async (req, res) => {

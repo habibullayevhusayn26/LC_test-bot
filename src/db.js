@@ -1,9 +1,11 @@
 // MongoDB ma'lumotlar bazasi (MongoDB Atlas bepul M0 klasteri bilan ishlaydi)
 import { MongoClient } from 'mongodb';
+import crypto from 'node:crypto';
 
 let client;
 let users; // { _id: telegramId(string), firstName, username, photo, xp, streak, lastActive, words:{}, goal:{}, partner, blocked, seenAt, joinedAt }
 let attempts; // { userId, at: Date, kind: 'practice'|'exam', questionId?, exam?, band }
+let questionClaims;
 
 export async function connectDb() {
   // Ko'p uchraydigan xatolarni tozalash: bo'sh joy, qo'shtirnoq, "MONGODB_URI=" prefiksi
@@ -21,16 +23,45 @@ export async function connectDb() {
   const db = client.db(process.env.MONGODB_DB || 'speaking_bot');
   users = db.collection('users');
   attempts = db.collection('attempts');
+  questionClaims = db.collection('questionClaims');
   await Promise.all([
     users.createIndex({ xp: -1 }),
     users.createIndex({ 'partner.looking': 1, seenAt: -1 }),
     attempts.createIndex({ userId: 1, at: -1 }),
     attempts.createIndex({ at: -1 }),
+    questionClaims.createIndex({ userId: 1, exam: 1, part: 1 }),
   ]);
   console.log('🍃 MongoDB ulandi');
 }
 
 export const closeDb = () => client?.close();
+
+const normalizedQuestion = (text) => String(text || '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+export async function usedQuestionTexts(limit = 500) {
+  const rows = await questionClaims.find({}, { projection: { text: 1 } }).sort({ at: -1 }).limit(limit).toArray();
+  return rows.map((row) => row.text).filter(Boolean);
+}
+
+export async function reserveQuestion({ userId, exam, part, text }) {
+  const clean = String(text || '').trim();
+  if (!clean) return false;
+  const hash = crypto.createHash('sha256').update(normalizedQuestion(clean)).digest('hex');
+  try {
+    await questionClaims.insertOne({
+      _id: hash,
+      userId: String(userId),
+      exam: String(exam || ''),
+      part: String(part || ''),
+      text: clean,
+      at: new Date(),
+    });
+    return true;
+  } catch (e) {
+    if (e?.code === 11000) return false;
+    throw e;
+  }
+}
 
 // Admin panel sozlamalari: bitta hujjat
 export async function loadSettings() {
